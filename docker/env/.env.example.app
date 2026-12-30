@@ -28,8 +28,10 @@ EMBEDDING_MODEL_ID="sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 EMBEDDING_MODEL_SIZE=384
 
 INPUT_DEFAULT_MAX_CHARACTERS=2048
-GENERATION_DEFAULT_MAX_TOKENS=500
+GENERATION_DEFAULT_MAX_TOKENS=1000
 GENERATION_DEFAULT_TEMPERATURE=0.1
+# One try; there may be two. Keep proxy_read_timeout in docker/nginx/default.conf above both
+LLM_TIMEOUT_SECONDS=120
 
 # ========================= Vector DB Config =========================
 # PGVECTOR or QDRANT. QDRANT_URL empty = local folder (single process only)
@@ -48,6 +50,7 @@ CELERY_BROKER_URL="amqp://minirag_user:minirag_rabbitmq_2222@rabbitmq:5672/minir
 CELERY_RESULT_BACKEND="redis://:minirag_redis_2222@redis:6379/0"
 CELERY_TASK_SERIALIZER="json"
 CELERY_TASK_TIME_LIMIT=600
-CELERY_TASK_ACKS_LATE=false
+# true: a task whose worker is lost runs again on another one
+CELERY_TASK_ACKS_LATE=true
 CELERY_WORKER_CONCURRENCY=2
 CELERY_FLOWER_PASSWORD="minirag_flower_2222"

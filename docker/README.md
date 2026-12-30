@@ -25,10 +25,7 @@ Create your environment files from the examples:
 ```bash
 # Create all required .env files from examples
 cd docker/env
-cp .env.example.app .env.app
-cp .env.example.postgres .env.postgres
-cp .env.example.grafana .env.grafana
-cp .env.example.postgres-exporter .env.postgres-exporter
+for f in app postgres grafana postgres-exporter rabbitmq redis; do cp .env.example.$f .env.$f; done
 ```
 
 Change the passwords. The ones for Postgres, RabbitMQ and Redis also appear in `.env.app`.

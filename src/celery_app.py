@@ -12,9 +12,7 @@ settings = get_settings()
 async def get_setup_utils():
     settings = get_settings()
 
-    postgres_conn = f"postgresql+asyncpg://{settings.POSTGRES_USERNAME}:{settings.POSTGRES_PASSWORD}@{settings.POSTGRES_HOST}:{settings.POSTGRES_PORT}/{settings.POSTGRES_MAIN_DATABASE}"
-
-    db_engine = create_async_engine(postgres_conn)
+    db_engine = create_async_engine(settings.postgres_url)
     db_client = sessionmaker(
         db_engine, class_=AsyncSession, expire_on_commit=False
     )

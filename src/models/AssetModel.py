@@ -1,6 +1,7 @@
 from .BaseDataModel import BaseDataModel
-from .db_schemes import Asset
+from .db_schemes import Asset, DataChunk
 from .enums.DataBaseEnum import DataBaseEnum
+from sqlalchemy.dialects.postgresql import array_agg
 from sqlalchemy.future import select
 
 class AssetModel(BaseDataModel):
@@ -33,6 +34,19 @@ class AssetModel(BaseDataModel):
             result = await session.execute(stmt)
             records = result.scalars().all()
         return records
+
+    async def get_assets_with_chunk_ids(self, asset_project_id: int, asset_type: str):
+        """Pairs of (asset, chunk ids); a file that was not split yet has an empty list."""
+
+        async with self.db_client() as session:
+            stmt = (
+                select(Asset, array_agg(DataChunk.chunk_id).filter(DataChunk.chunk_id.is_not(None)))
+                .outerjoin(DataChunk, DataChunk.chunk_asset_id == Asset.asset_id)
+                .where(Asset.asset_project_id == asset_project_id, Asset.asset_type == asset_type)
+                .group_by(Asset.asset_id)
+                .order_by(Asset.asset_id)
+            )
+            return [(asset, chunk_ids or []) for asset, chunk_ids in (await session.execute(stmt)).all()]
 
     async def get_asset_record(self, asset_project_id: str, asset_name: str):
 

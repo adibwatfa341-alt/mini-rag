@@ -4,13 +4,15 @@ from helpers.config import get_settings
 import asyncio
 from tasks.file_processing import process_project_files
 from tasks.data_indexing import _index_data_content
+from utils.idempotency_manager import WorkerLostTooOften
 
 import logging
 logger = logging.getLogger(__name__)
 
 @celery_app.task(
                  bind=True, name="tasks.process_workflow.push_after_process_task",
-                 autoretry_for=(Exception,),
+                 autoretry_for=(Exception,), dont_autoretry_for=(WorkerLostTooOften,),
+                 reject_on_worker_lost=True,
                  retry_kwargs={'max_retries': 3, 'countdown': 60}
                 )
 def push_after_process_task(self, prev_task_result):
@@ -19,7 +21,7 @@ def push_after_process_task(self, prev_task_result):
     do_reset = prev_task_result.get("do_reset")
 
     task_results = asyncio.run(
-        _index_data_content(self, project_id, do_reset)
+        _index_data_content(self, project_id, do_reset, prev_task_result.get("file_id"))
     )
 
     return {
@@ -48,6 +50,7 @@ def process_and_push_workflow(  self, project_id: int,
     return {
         "signal": "WORKFLOW_STARTED",
         "workflow_id": result.id,
+        "process_task_id": result.parent.id,
         "tasks": ["tasks.file_processing.process_project_files", 
                   "tasks.data_indexing.index_data_content"]
     }

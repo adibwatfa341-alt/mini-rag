@@ -3,6 +3,7 @@ from .db_schemes import Project
 from .enums.DataBaseEnum import DataBaseEnum
 from sqlalchemy.future import select
 from sqlalchemy import func
+from sqlalchemy.dialects.postgresql import insert
 
 class ProjectModel(BaseDataModel):
 
@@ -28,17 +29,14 @@ class ProjectModel(BaseDataModel):
         async with self.db_client() as session:
             async with session.begin():
                 query = select(Project).where(Project.project_id == project_id)
-                result = await session.execute(query)
-                project = result.scalar_one_or_none()
+                project = (await session.execute(query)).scalar_one_or_none()
                 if project is None:
-                    project_rec = Project(
-                        project_id = project_id
+                    # Another request may create it at the same moment
+                    await session.execute(
+                        insert(Project).values(project_id=project_id).on_conflict_do_nothing()
                     )
-
-                    project = await self.create_project(project=project_rec)
-                    return project
-                else:
-                    return project
+                    project = (await session.execute(query)).scalar_one()
+                return project
 
     async def get_all_projects(self, page: int=1, page_size: int=10):
 

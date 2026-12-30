@@ -41,37 +41,54 @@ class ChunkModel(BaseDataModel):
             await session.commit()
         return len(chunks)
 
-    async def delete_chunks_by_project_id(self, project_id: int):
+    async def replace_asset_chunks(self, asset_id: int, chunks: list, delete_vectors):
+        """
+        Swap the chunks of one file in a single transaction. The lock makes a second
+        request for the same file wait, so it replaces these chunks instead of adding to them.
+        delete_vectors(chunk_ids) removes the vectors of the old chunks.
+        """
         async with self.db_client() as session:
-            stmt = delete(DataChunk).where(DataChunk.chunk_project_id == project_id)
-            result = await session.execute(stmt)
-            await session.commit()
-        return result.rowcount
-    
-    async def get_asset_chunk_ids(self, asset_id: int):
+            async with session.begin():
+                await session.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"asset_{asset_id}"))))
+
+                old_ids = (await session.execute(
+                    select(DataChunk.chunk_id).where(DataChunk.chunk_asset_id == asset_id)
+                )).scalars().all()
+
+                if old_ids:
+                    await delete_vectors(old_ids)
+                    await session.execute(delete(DataChunk).where(DataChunk.chunk_asset_id == asset_id))
+
+                session.add_all(chunks)
+        return len(chunks)
+
+    async def get_project_chunks(self, project_id: int, asset_id: int=None, after_id: int=0, page_size: int=50):
+        """
+        The next page of chunks, of the whole project or of one file. Pages continue after the
+        last chunk id: with page numbers, chunks deleted meanwhile would make a page skip others.
+        """
         async with self.db_client() as session:
-            result = await session.execute(
-                select(DataChunk.chunk_id).where(DataChunk.chunk_asset_id == asset_id)
+            stmt = (
+                select(DataChunk)
+                .where(*self._chunks_filter(project_id, asset_id), DataChunk.chunk_id > after_id)
+                .order_by(DataChunk.chunk_id)
+                .limit(page_size)
             )
-            return result.scalars().all()
-
-    async def delete_chunks_by_ids(self, chunk_ids: list):
-        async with self.db_client() as session:
-            result = await session.execute(delete(DataChunk).where(DataChunk.chunk_id.in_(chunk_ids)))
-            await session.commit()
-        return result.rowcount
-
-    async def get_project_chunks(self, project_id: int, page_no: int=1, page_size: int=50):
-        async with self.db_client() as session:
-            stmt = select(DataChunk).where(DataChunk.chunk_project_id == project_id).order_by(DataChunk.chunk_id).offset((page_no - 1) * page_size).limit(page_size)
             result = await session.execute(stmt)
             records = result.scalars().all()
         return records
-    
-    async def get_total_chunks_count(self, project_id: int):
+
+    @staticmethod
+    def _chunks_filter(project_id: int, asset_id: int=None):
+        conditions = [DataChunk.chunk_project_id == project_id]
+        if asset_id is not None:
+            conditions.append(DataChunk.chunk_asset_id == asset_id)
+        return conditions
+
+    async def get_total_chunks_count(self, project_id: int, asset_id: int=None):
         total_count = 0
         async with self.db_client() as session:
-            count_sql = select(func.count(DataChunk.chunk_id)).where(DataChunk.chunk_project_id == project_id)
+            count_sql = select(func.count(DataChunk.chunk_id)).where(*self._chunks_filter(project_id, asset_id))
             records_count = await session.execute(count_sql)
             total_count = records_count.scalar()
         

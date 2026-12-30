@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>اسأل ملفاتك</title>
+<link rel="icon" href="data:,">
+<style>
+:root{color-scheme:light dark;
+  --bg:light-dark(#fff,#1b1016);--ink:light-dark(#26151d,#f6ecf0);--soft:light-dark(#6d5863,#c3aeb8);
+  --line:light-dark(#e6dbe0,#432d38);--field:light-dark(#fbf7f9,#271820);
+  --side:light-dark(#5b1230,#3d0b20);--on-side:#fff;--mark:#ffdc4a;--on-mark:#2b2100;--bad:light-dark(#b3261e,#ffb4a9)}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;display:grid;grid-template:100% / 320px minmax(0,1fr);background:var(--bg);color:var(--ink);
+  font:16px/1.7 "Segoe UI",Tahoma,"Noto Sans Arabic",system-ui,sans-serif}
+button,textarea{font:inherit;color:inherit}
+button{cursor:pointer;min-height:44px;border-radius:8px;border:0;padding:0 18px}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid var(--mark);outline-offset:2px}
+h1{font-size:34px;line-height:1.2;margin:0 0 24px}
+h2{font-size:16px;margin:28px 0 8px}
+
+aside{background:var(--side);color:var(--on-side);padding:32px 24px;overflow-y:auto}
+#drop{display:block;padding:22px 16px;border:2px dashed #ffffff80;border-radius:12px;text-align:center;cursor:pointer}
+#drop b{display:block;font-size:18px}
+#drop.over,#drop:hover{background:#ffffff1f;border-color:#fff}
+#drop:focus-within{outline:3px solid var(--mark);outline-offset:2px}
+#file{position:absolute;opacity:0;width:1px;height:1px}
+#files{list-style:none;margin:0;padding:0}
+#files li{padding:10px 0;border-top:1px solid #ffffff33}
+#files b{display:block;font-weight:600;overflow-wrap:anywhere}
+#files small{font-size:14px;color:#ffffffd0}
+#files .bad{color:#ffd0c9}
+#files button{background:#ffffff26;margin-top:6px;padding:0 14px}
+
+main{display:flex;flex-direction:column;height:100%}
+#log{flex:1;overflow-y:auto;padding:32px max(5%,16px)}
+#log>*{max-width:760px;margin-inline:auto}
+#empty{color:var(--soft);padding-top:12vh;text-align:center}
+#empty p{margin:0}
+#empty strong{display:block;font-size:24px;color:var(--ink)}
+article{padding-bottom:32px;margin-bottom:32px!important;border-bottom:1px solid var(--line)}
+article h3{font-size:22px;line-height:1.4;margin:0 0 12px;overflow-wrap:anywhere}
+.answer{font-size:18px;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
+.bad{color:var(--bad)}
+.wait{color:var(--soft)}
+.cite{min-height:0;padding:0 7px;margin-inline:2px;border-radius:5px;background:var(--mark);color:var(--on-mark);font-size:15px;font-weight:700;line-height:1.5}
+.source{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 12px;padding:14px;margin-top:10px;border:1px solid var(--line);border-radius:10px;background:var(--field)}
+.source.lit{outline:3px solid var(--mark)}
+.source .n{grid-row:span 2;align-self:start;padding:0 9px;border-radius:5px;background:var(--mark);color:var(--on-mark);font-weight:700}
+.unused .n{background:var(--line);color:var(--ink)}
+.source p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--soft)}
+.source b{overflow-wrap:anywhere}
+summary{cursor:pointer;margin-top:14px;padding:8px 0;color:var(--soft)}
+
+form{padding:16px max(5%,16px) 20px;border-top:1px solid var(--line)}
+form div{display:flex;gap:10px;align-items:end;max-width:760px;margin:auto}
+textarea{flex:1;height:52px;max-height:160px;resize:none;padding:11px 14px;border:1px solid var(--soft);border-radius:10px;background:var(--field)}
+#send{min-height:52px;background:var(--side);color:var(--on-side);font-weight:600}
+
+@media(max-width:760px){
+  html,body{height:auto}
+  body{display:block}
+  aside{padding:20px 16px}
+  h1{font-size:28px;margin-bottom:14px}
+  main{height:auto;min-height:60vh}
+  #log{overflow:visible;padding-top:24px}
+  #empty{padding-top:24px}
+  form{position:sticky;bottom:0;background:var(--bg)}
+}
+</style>
+</head>
+<body>
+<aside>
+  <h1>اسأل ملفاتك</h1>
+  <label id="drop"><input id="file" type="file" accept=".pdf,.txt" multiple>
+    <b>ارفع ملفاً</b>اسحبه إلى هنا أو انقر للاختيار<br>PDF أو TXT، حتى 10 ميغابايت</label>
+  <h2>الملفات</h2>
+  <ul id="files" aria-live="polite"></ul>
+</aside>
+<main>
+  <div id="log" aria-live="polite">
+    <div id="empty"><strong></strong><p></p></div>
+  </div>
+  <form id="ask"><div>
+    <textarea id="q" rows="1" dir="auto" aria-label="سؤالك" placeholder="اكتب سؤالك"></textarea>
+    <button id="send">اسأل</button>
+  </div></form>
+</main>
+<script>
+{
+const $ = id => document.getElementById(id);
+const project = /^\d+$/.test(new URLSearchParams(location.search).get("project")) ?
+  new URLSearchParams(location.search).get("project") : "1";
+const api = path => `/api/v1/${path}`;
+const files = new Map();   // file_id -> {name, state, chunks}
+let busy = false, uploads = 0, loadError = false;
+
+const MESSAGES = {
+  file_type_not_supported: "نوع الملف غير مدعوم. ارفع PDF أو TXT.",
+  file_size_exceeded: "الملف أكبر من الحد المسموح.",
+  project_error: "رقم المشروع في الرابط غير صالح.",
+  file_upload_failed: "تعذّر حفظ الملف. حاول مرة أخرى.",
+  rag_answer_error: "لم يصل جواب. تأكد أن الملفات جاهزة ثم أعد السؤال.",
+};
+
+// Everything that comes from files or from the model is added as text, never as HTML
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+async function call(path, options) {
+  let response;
+  try { response = await fetch(api(path), options); }
+  catch { throw new Error("لا يوجد اتصال بالتطبيق. تأكد أنه يعمل."); }
+  const body = await response.json().catch(() => ({}));
+  if (response.ok) return body;
+  if (response.status === 422 && body.detail?.some?.(d => d.loc?.includes("project_id"))) throw new Error(MESSAGES.project_error);
+  if (response.status === 504) throw new Error("تأخر الجواب كثيراً. أعد السؤال أو اختر نموذجاً أسرع.");
+  if (response.status === 413) throw new Error(MESSAGES.file_size_exceeded);
+  throw new Error(MESSAGES[body.signal] ||
+    "حدث خطأ في الخادم. إن تكرر عند السؤال فقد يكون حد المفتاح المجاني انتهى.");
+}
+
+const post = (path, data) => call(path, {
+  method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data),
+});
+
+/* ---------- files ---------- */
+
+const REASONS = {
+  unreadable: "لم يُعثر على نص يمكن قراءته في هذا الملف. ملفات PDF الممسوحة ضوئياً (صور) لا تُقرأ.",
+  indexing: "قُرئ الملف لكن فهرسته لم تنجح. قد يكون السبب نموذج الفهرسة أو الاتصال به.",
+  server: "حدث خطأ في الخادم أثناء معالجة الملف. الملف نفسه قد يكون سليماً.",
+};
+const STATES = {
+  uploading: () => "يُرفع…",
+  processing: () => "يُقرأ ويُفهرس…",
+  retrying: f => `${REASONS[f.reason] || REASONS.server} تُعاد المحاولة تلقائياً.`,
+  failed: f => f.error || REASONS[f.reason] || REASONS.server,
+  lost: () => "انقطع الاتصال بالتطبيق، وقد يكون العمل مستمراً. حدّث الصفحة لترى حالة الملف.",
+  waiting: () => "غير مفهرس بعد.",
+  ready: f => `جاهز، عدد المقاطع: ${f.chunks}`,
+};
+
+function render() {
+  $("files").replaceChildren(...[...files].reverse().map(([id, f]) => {
+    const li = el("li", {}, el("b", {textContent: f.name, dir: "auto"}),
+      el("small", {textContent: STATES[f.state](f), className: /failed|retrying|lost/.test(f.state) ? "bad" : ""}));
+    if (f.state === "waiting" || (f.state === "failed" && f.stored))
+      li.append(el("br"), el("button", {type: "button", textContent: "افهرسه الآن", onclick: () => index(id)}));
+    return li;
+  }));
+  if (!files.size) $("files").append(el("li", {textContent: loadError ? "تعذّر تحميل قائمة الملفات." : "لا ملفات بعد."}));
+
+  const ready = [...files.values()].some(f => f.state === "ready");
+  $("send").disabled = busy || !ready;
+  if ($("empty")) {
+    $("empty").firstElementChild.textContent = ready ? "ملفاتك جاهزة" : "ابدأ برفع ملف";
+    $("empty").lastElementChild.textContent = ready ?
+      "اسأل بالعربية أو الإنكليزية. كل سؤال مستقل عن الذي قبله." :
+      "بعد فهرسته يمكنك أن تسأل عنه، ويظهر مع كل جواب النص الذي أُخذ منه.";
+  }
+}
+
+async function loadFiles() {
+  try {
+    const {files: list} = await call(`data/files/${project}`);
+    loadError = false;
+    for (const f of list) {
+      const old = files.get(f.file_id);
+      if (old && !["ready", "waiting"].includes(old.state)) continue;
+      const ready = f.chunks > 0 && f.indexed_chunks === f.chunks;
+      files.set(f.file_id, {name: f.name, chunks: f.chunks, stored: true, state: ready ? "ready" : "waiting"});
+    }
+  } catch { loadError = true; }
+  render();
+}
+
+function update(id, changes) {
+  files.set(id, {...files.get(id), ...changes});
+  render();
+}
+
+async function index(id) {
+  update(id, {state: "processing", error: ""});
+  try {
+    const {workflow_task_id} = await post(`data/process-and-push/${project}`, {file_id: id});
+    // One failed check says nothing about the file: ask again, less and less often
+    for (let misses = 0; ;) {
+      await new Promise(done => setTimeout(done, 1200 * Math.min(misses + 1, 5)));
+      let answer;
+      try { answer = await call(`data/tasks/${workflow_task_id}`); }
+      catch {
+        if (++misses < 12) continue;
+        return update(id, {state: "lost"});
+      }
+      misses = 0;
+      const {status, reason, chunks} = answer;
+      if (status === "ready") return update(id, {state: "ready", chunks});
+      update(id, {state: status, reason});
+      if (status === "failed") return;
+    }
+  } catch (error) { update(id, {state: "failed", error: error.message}); }
+}
+
+async function upload(file) {
+  const temporary = `upload-${++uploads}`;
+  files.set(temporary, {name: file.name, state: "uploading"});
+  render();
+  const form = new FormData();
+  form.append("file", file);
+  try {
+    const {file_id} = await call(`data/upload/${project}`, {method: "POST", body: form});
+    files.delete(temporary);
+    files.set(file_id, {name: file.name, state: "processing", stored: true});
+    await index(file_id);
+  } catch (error) { update(temporary, {state: "failed", error: error.message}); }
+}
+
+$("file").onchange = event => { [...event.target.files].forEach(upload); event.target.value = ""; };
+// A file dropped beside the box must not replace the page
+addEventListener("dragover", event => { event.preventDefault(); $("drop").classList.add("over"); });
+addEventListener("dragleave", event => { if (!event.relatedTarget) $("drop").classList.remove("over"); });
+addEventListener("drop", event => {
+  event.preventDefault();
+  $("drop").classList.remove("over");
+  [...event.dataTransfer.files].forEach(upload);
+});
+
+/* ---------- questions ---------- */
+
+const toNumber = text => Number(text.replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d)));
+
+function sourceCard(source) {
+  const page = source.page ? `، صفحة ${source.page}` : "";
+  return el("div", {className: "source"}, el("span", {className: "n", textContent: source.number}),
+    el("b", {}, el("bdi", {textContent: source.source || "ملف"}), page),
+    el("p", {dir: "auto", textContent: source.text}));
+}
+
+function show(article, {answer, sources, is_cut}) {
+  const cards = new Map(sources.map(s => [s.number, sourceCard(s)]));
+  const text = el("p", {className: "answer", dir: "auto"});
+  // [1] or [1, 3] or [١، ٣]: each number becomes a button that points at its source
+  for (const part of answer.split(/(\[[\d٠-٩]+(?:\s*[,،]\s*[\d٠-٩]+)*\])/)) {
+    const numbers = /^\[[\d٠-٩]/.test(part) ? part.slice(1, -1).split(/[,،]/).map(n => toNumber(n.trim())) : [];
+    if (!numbers.length || !numbers.every(n => cards.has(n))) { text.append(part); continue; }
+    for (const n of numbers) text.append(el("button", {
+      type: "button", className: "cite", textContent: n, ariaLabel: `المصدر ${n}`,
+      onclick() {
+        article.querySelectorAll(".lit").forEach(c => c.classList.remove("lit"));
+        cards.get(n).classList.add("lit");
+        cards.get(n).scrollIntoView({block: "nearest"});
+      },
+    }));
+  }
+  article.append(text);
+  if (is_cut) article.append(el("p", {className: "bad", textContent: "انقطع الجواب لأنه بلغ الحد الأقصى للطول. اسأل عن جزء أصغر لتحصل على الباقي."}));
+
+  const cited = sources.filter(s => s.cited), other = sources.filter(s => !s.cited);
+  if (cited.length) article.append(el("h2", {textContent: "المصادر"}), ...cited.map(s => cards.get(s.number)));
+  if (other.length) article.append(el("details", {className: "unused"},
+    el("summary", {textContent: `مقاطع وجدها البحث ولم تُذكر في الجواب (${other.length})`}),
+    ...other.map(s => cards.get(s.number))));
+}
+
+$("ask").onsubmit = async event => {
+  event.preventDefault();
+  const question = $("q").value.trim();
+  if (!question || $("send").disabled) return;
+  $("empty")?.remove();
+  const wait = el("p", {className: "wait", textContent: "يبحث في الملفات…"});
+  const article = el("article", {}, el("h3", {dir: "auto", textContent: question}), wait);
+  $("log").append(article);
+  article.scrollIntoView();
+  $("q").value = "";
+  $("q").style.height = "";
+  busy = true;
+  render();
+  try { show(article, await post(`nlp/index/answer/${project}`, {text: question})); }
+  catch (error) {
+    article.append(el("p", {className: "answer bad", textContent: error.message}));
+    if (!$("q").value) $("q").value = question;
+  }
+  wait.remove();
+  busy = false;
+  render();
+  article.scrollIntoView();
+};
+$("q").onkeydown = event => {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); $("ask").requestSubmit(); }
+};
+$("q").oninput = () => { $("q").style.height = ""; $("q").style.height = `${$("q").scrollHeight + 2}px`; };
+
+render();
+loadFiles();
+}
+</script>
+</body>
+</html>

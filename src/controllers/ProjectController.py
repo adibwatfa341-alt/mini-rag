@@ -14,8 +14,8 @@ class ProjectController(BaseController):
             str(project_id)
         )
 
-        if not os.path.exists(project_dir):
-            os.makedirs(project_dir)
+        # Several processes may create it at the same moment
+        os.makedirs(project_dir, exist_ok=True)
 
         return project_dir
 

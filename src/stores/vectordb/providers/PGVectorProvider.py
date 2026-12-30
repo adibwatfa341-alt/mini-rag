@@ -8,6 +8,10 @@ from models.db_schemes import RetrievedDocument
 from sqlalchemy.sql import text as sql_text
 import json
 
+# The most dimensions an HNSW index accepts, for each pgvector type
+MAX_INDEXED_VECTOR = 2000
+MAX_INDEXED_HALFVEC = 4000
+
 class PGVectorProvider(VectorDBInterface):
 
     def __init__(self, db_client, default_vector_size: int = 786,
@@ -25,6 +29,14 @@ class PGVectorProvider(VectorDBInterface):
         else:
             self.distance_method = PgVectorDistanceMethodEnums.COSINE.value
             self.distance_operator = PgVectorOperatorEnums.COSINE.value
+
+        # Larger vectors are indexed (and so compared) in half precision. Above that there
+        # is no index, and a search reads the whole table.
+        self.can_index = default_vector_size is None or default_vector_size <= MAX_INDEXED_HALFVEC
+        self.compared_type = "vector"
+        if self.can_index and default_vector_size and default_vector_size > MAX_INDEXED_VECTOR:
+            self.compared_type = f"halfvec({default_vector_size})"
+            self.distance_method = self.distance_method.replace("vector_", "halfvec_")
 
         # NLPController names the tables collection_{vector_size}_{project_id}
         self.pgvector_table_prefix = "collection_"
@@ -131,8 +143,9 @@ class PGVectorProvider(VectorDBInterface):
             self.logger.info(f"Creating collection: {collection_name}")
             async with self.db_client() as session:
                 async with session.begin():
+                    await self._lock(session, collection_name)
                     create_sql = sql_text(
-                        f'CREATE TABLE {collection_name} ('
+                        f'CREATE TABLE IF NOT EXISTS {collection_name} ('
                             f'{PgVectorTableSchemeEnums.ID.value} bigserial PRIMARY KEY,'
                             f'{PgVectorTableSchemeEnums.TEXT.value} text, '
                             f'{PgVectorTableSchemeEnums.VECTOR.value} vector({embedding_size}), '
@@ -142,7 +155,6 @@ class PGVectorProvider(VectorDBInterface):
                         ')'
                     )
                     await session.execute(create_sql)
-                    await session.commit()
             
             return True
 
@@ -162,14 +174,24 @@ class PGVectorProvider(VectorDBInterface):
                 
                 return bool(results.scalar_one_or_none())
             
+    @property
+    def _compared_column(self):
+        """The indexed expression. A search has to use the same one, or it does not use the index."""
+        column = PgVectorTableSchemeEnums.VECTOR.value
+        return column if self.compared_type == "vector" else f"CAST({column} AS {self.compared_type})"
+
     async def create_vector_index(self, collection_name: str,
                                         index_type: str = PgVectorIndexTypeEnums.HNSW.value):
+        if not self.can_index:
+            return False
+
         is_index_existed = await self.is_index_existed(collection_name=collection_name)
         if is_index_existed:
             return False
         
         async with self.db_client() as session:
             async with session.begin():
+                await self._lock(session, collection_name)
                 count_sql = sql_text(f'SELECT COUNT(*) FROM {collection_name}')
                 result = await session.execute(count_sql)
                 records_count = result.scalar_one()
@@ -181,8 +203,8 @@ class PGVectorProvider(VectorDBInterface):
                 
                 index_name = self.default_index_name(collection_name)
                 create_idx_sql = sql_text(
-                                            f'CREATE INDEX {index_name} ON {collection_name} '
-                                            f'USING {index_type} ({PgVectorTableSchemeEnums.VECTOR.value} {self.distance_method})'
+                                            f'CREATE INDEX IF NOT EXISTS {index_name} ON {collection_name} '
+                                            f'USING {index_type} (({self._compared_column}) {self.distance_method})'
                                           )
 
                 await session.execute(create_idx_sql)
@@ -228,7 +250,9 @@ class PGVectorProvider(VectorDBInterface):
         
         async with self.db_client() as session:
             async with session.begin():
-                # Indexing the same chunks again replaces their rows
+                # Indexing the same chunks again replaces their rows, also when
+                # two tasks do it at the same time
+                await self._lock(session, collection_name)
                 await session.execute(self._delete_sql(collection_name), {"ids": list(record_ids)})
 
                 for i in range(0, len(texts), batch_size):
@@ -262,6 +286,10 @@ class PGVectorProvider(VectorDBInterface):
 
         return True
     
+    async def _lock(self, session, collection_name: str):
+        """One writer per collection, until the end of the transaction."""
+        await session.execute(sql_text('SELECT pg_advisory_xact_lock(hashtext(:name))'), {"name": collection_name})
+
     def _delete_sql(self, collection_name: str):
         return sql_text(f'DELETE FROM {collection_name} '
                         f'WHERE {PgVectorTableSchemeEnums.CHUNK_ID.value} = ANY(:ids)')
@@ -276,6 +304,18 @@ class PGVectorProvider(VectorDBInterface):
 
         return True
 
+    async def get_existing_ids(self, collection_name: str, record_ids: list) -> set:
+        """Which of these chunks have a vector."""
+        if not record_ids or not await self.is_collection_existed(collection_name=collection_name):
+            return set()
+
+        async with self.db_client() as session:
+            result = await session.execute(
+                sql_text(f'SELECT {PgVectorTableSchemeEnums.CHUNK_ID.value} FROM {collection_name} '
+                         f'WHERE {PgVectorTableSchemeEnums.CHUNK_ID.value} = ANY(:ids)'),
+                {"ids": list(record_ids)})
+            return set(result.scalars().all())
+
     async def search_by_vector(self, collection_name: str, vector: list, limit: int):
 
         is_collection_existed = await self.is_collection_existed(collection_name=collection_name)
@@ -286,13 +326,17 @@ class PGVectorProvider(VectorDBInterface):
         vector = "[" + ",".join([ str(v) for v in vector ]) + "]"
         async with self.db_client() as session:
             async with session.begin():
+                # An HNSW scan returns at most ef_search rows (40 by default, 1000 at most).
+                # pgvector recommends at least twice the limit.
+                await session.execute(sql_text(f'SET LOCAL hnsw.ef_search = {min(max(40, 2 * int(limit)), 1000)}'))
+
                 # Ordering by the distance itself, ascending, is what lets
                 # Postgres use the HNSW index. Ordering by a computed score does not.
                 search_sql = sql_text(
                     f'SELECT {PgVectorTableSchemeEnums.CHUNK_ID.value} AS chunk_id, '
                     f'{PgVectorTableSchemeEnums.TEXT.value} AS text, '
                     f'{PgVectorTableSchemeEnums.METADATA.value} AS metadata, '
-                    f'{PgVectorTableSchemeEnums.VECTOR.value} {self.distance_operator} CAST(:vector AS vector) AS distance '
+                    f'{self._compared_column} {self.distance_operator} CAST(:vector AS {self.compared_type}) AS distance '
                     f'FROM {collection_name} '
                     f'ORDER BY distance ASC '
                     f'LIMIT :limit'

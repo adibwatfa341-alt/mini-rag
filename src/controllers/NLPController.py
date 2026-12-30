@@ -101,7 +101,7 @@ class NLPController(BaseController):
         })
 
     async def answer_rag_question(self, project: Project, query: str, limit: int = 10):
-        """Returns (answer, sources, full_prompt); the answer is None when there is nothing to answer from."""
+        """Returns (answer, sources, full_prompt); the answer is a GeneratedText, or None when there is nothing to answer from."""
 
         # step1: retrieve related documents
         documents = await self.search_vector_db_collection(project=project, text=query, limit=limit)
@@ -131,7 +131,7 @@ class NLPController(BaseController):
             return None, [], full_prompt
 
         # step4: Link the [n] citations in the answer back to the files
-        cited = get_cited_numbers(answer)
+        cited = get_cited_numbers(answer.text)
         sources = [
             {
                 "number": number,

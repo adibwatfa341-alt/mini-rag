@@ -1,6 +1,7 @@
 from fastapi import FastAPI, APIRouter, status, Request
 from fastapi.responses import JSONResponse
 from routes.schemes.nlp import AnswerRequest, PushRequest, SearchRequest
+from routes.schemes.project import ProjectId
 from models.ProjectModel import ProjectModel
 from models.ChunkModel import ChunkModel
 from controllers import NLPController
@@ -17,7 +18,7 @@ nlp_router = APIRouter(
 )
 
 @nlp_router.post("/index/push/{project_id}")
-async def index_project(request: Request, project_id: int, push_request: PushRequest):
+async def index_project(request: Request, project_id: ProjectId, push_request: PushRequest):
 
     task = index_data_content.delay(
         project_id=project_id,
@@ -33,7 +34,7 @@ async def index_project(request: Request, project_id: int, push_request: PushReq
     
 
 @nlp_router.get("/index/info/{project_id}")
-async def get_project_index_info(request: Request, project_id: int):
+async def get_project_index_info(request: Request, project_id: ProjectId):
     
     project_model = await ProjectModel.create_instance(
         db_client=request.app.db_client
@@ -60,7 +61,7 @@ async def get_project_index_info(request: Request, project_id: int):
     )
 
 @nlp_router.post("/index/search/{project_id}")
-async def search_index(request: Request, project_id: int, search_request: SearchRequest):
+async def search_index(request: Request, project_id: ProjectId, search_request: SearchRequest):
     
     project_model = await ProjectModel.create_instance(
         db_client=request.app.db_client
@@ -97,7 +98,7 @@ async def search_index(request: Request, project_id: int, search_request: Search
     )
 
 @nlp_router.post("/index/answer/{project_id}")
-async def answer_rag(request: Request, project_id: int, search_request: AnswerRequest):
+async def answer_rag(request: Request, project_id: ProjectId, search_request: AnswerRequest):
     
     project_model = await ProjectModel.create_instance(
         db_client=request.app.db_client
@@ -130,7 +131,8 @@ async def answer_rag(request: Request, project_id: int, search_request: AnswerRe
     
     content = {
         "signal": ResponseSignal.RAG_ANSWER_SUCCESS.value,
-        "answer": answer,
+        "answer": answer.text,
+        "is_cut": answer.is_cut,
         "sources": sources,
     }
     if search_request.include_prompt:

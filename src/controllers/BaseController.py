@@ -29,7 +29,7 @@ class BaseController:
             self.database_dir, db_name
         )
 
-        if not os.path.exists(database_path):
-            os.makedirs(database_path)
+        # Several processes may create it at the same moment
+        os.makedirs(database_path, exist_ok=True)
 
         return database_path

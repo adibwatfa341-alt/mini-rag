@@ -34,5 +34,7 @@ footer_prompt = Template("\n".join([
     "## Question:",
     "$query",
     "",
+    "Answer in the language of the question, even if the documents are in another language.",
+    "",
     "## Answer:",
 ]))

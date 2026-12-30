@@ -1,6 +1,7 @@
 from typing import List, Optional
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import URL
 
 
 class Settings(BaseSettings):
@@ -32,8 +33,9 @@ class Settings(BaseSettings):
     EMBEDDING_MODEL_ID: Optional[str] = None
     EMBEDDING_MODEL_SIZE: Optional[int] = None
     INPUT_DEFAULT_MAX_CHARACTERS: int = 2048
-    GENERATION_DEFAULT_MAX_TOKENS: int = 500
+    GENERATION_DEFAULT_MAX_TOKENS: int = 1000
     GENERATION_DEFAULT_TEMPERATURE: float = 0.1
+    LLM_TIMEOUT_SECONDS: int = 120
 
     VECTOR_DB_BACKEND: str
     VECTOR_DB_PATH: str = "qdrant_db"
@@ -52,6 +54,14 @@ class Settings(BaseSettings):
     CELERY_TASK_ACKS_LATE: bool = True
     CELERY_WORKER_CONCURRENCY: int = 2
     CELERY_FLOWER_PASSWORD: Optional[str] = None
+
+    @property
+    def postgres_url(self) -> URL:
+        # URL.create escapes characters such as @ and % in the password
+        return URL.create(
+            "postgresql+asyncpg", username=self.POSTGRES_USERNAME, password=self.POSTGRES_PASSWORD,
+            host=self.POSTGRES_HOST, port=self.POSTGRES_PORT, database=self.POSTGRES_MAIN_DATABASE,
+        )
 
 
 def get_settings():

@@ -34,5 +34,7 @@ footer_prompt = Template("\n".join([
     "## السؤال:",
     "$query",
     "",
+    "أجب بلغة السؤال نفسها، ولو كانت المستندات بلغة أخرى. (Answer in the language of the question.)",
+    "",
     "## الإجابة:",
 ]))

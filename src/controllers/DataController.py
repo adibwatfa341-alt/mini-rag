@@ -10,6 +10,7 @@ class DataController(BaseController):
     def __init__(self):
         super().__init__()
         self.size_scale = 1048576 # convert MB to bytes
+        self.max_name_bytes = 150
 
     def validate_uploaded_file(self, file: UploadFile):
 
@@ -57,4 +58,8 @@ class DataController(BaseController):
         # replace spaces with underscore
         cleaned_file_name = cleaned_file_name.replace(" ", "_")
 
-        return cleaned_file_name
+        # A file name has at most 255 bytes on Linux, and an Arabic letter takes two
+        name, extension = os.path.splitext(cleaned_file_name)
+        name = name.encode("utf-8")[:self.max_name_bytes].decode("utf-8", errors="ignore")
+
+        return name + extension

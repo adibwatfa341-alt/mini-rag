@@ -1,5 +1,7 @@
 import logging
-from typing import List, Union
+from typing import List, Tuple, Union
+
+import numpy as np
 
 from ..LLMInterface import LLMInterface
 
@@ -50,7 +52,33 @@ class LocalEmbeddingProvider(LLMInterface):
             self.logger.error("Embedding model for LOCAL was not set")
             return None
 
-        return [
-            vector.tolist()
-            for vector in self.model.embed([self.process_text(t) for t in text])
+        # The model reads only its first tokens (128 for the default one) and drops the
+        # rest without a word. A longer text is embedded in parts, and the parts are averaged.
+        parts, weights, owners = [], [], []
+        for index, t in enumerate(text):
+            for part, tokens in self.split_by_tokens(self.process_text(t)):
+                parts.append(part)
+                weights.append(tokens)
+                owners.append(index)
+
+        vectors = list(self.model.embed(parts))
+        averages = [
+            np.average(
+                [v for v, owner in zip(vectors, owners) if owner == index], axis=0,
+                weights=[w for w, owner in zip(weights, owners) if owner == index],
+            )
+            for index in range(len(text))
         ]
+        # Length 1, so that the "dot" distance compares meaning and not length
+        return [(v / (np.linalg.norm(v) or 1)).tolist() for v in averages]
+
+    def split_by_tokens(self, text: str) -> List[Tuple[str, int]]:
+        """The text in parts that fit the model, each with its number of tokens."""
+        encoding = self.model.model.tokenizer.encode(text)
+
+        parts = []
+        for window in [encoding, *encoding.overflowing]:
+            spans = [span for span in window.offsets if span[1] > span[0]]  # without <s>, </s>, <pad>
+            if spans:
+                parts.append((text[spans[0][0]:spans[-1][1]], len(spans)))
+        return parts or [(text, 1)]

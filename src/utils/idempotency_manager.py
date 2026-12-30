@@ -1,8 +1,17 @@
 import hashlib
 import json
 from datetime import datetime, timedelta, timezone
-from sqlalchemy import select, delete
+from sqlalchemy import Integer, Text, cast, delete, func, select
+from sqlalchemy.dialects.postgresql import insert
 from models.db_schemes.minirag.schemes.celery_task_execution import CeleryTaskExecution
+
+# How often a task may run again after its worker process was killed
+MAX_REDELIVERIES = 3
+
+
+class WorkerLostTooOften(Exception):
+    """This task probably kills its worker, for example by using too much memory."""
+
 
 class IdempotencyManager:
 
@@ -76,11 +85,13 @@ class IdempotencyManager:
 
     async def should_execute_task(self, task_name: str, task_args: dict,
                                   celery_task_id: str, 
-                                  task_time_limit: int = 600) -> tuple[bool, CeleryTaskExecution]:
+                                  task_time_limit: int = 600,
+                                  take_over: bool = False) -> tuple[bool, CeleryTaskExecution]:
         """
         Check if task should be executed or return existing result.
         Args:
             task_time_limit: Time limit in seconds after which a stuck task can be re-executed
+            take_over: This is a retry or a redelivery, so the attempt that left the record is over
         Returns (should_execute, existing_task_or_none)
         """
         existing_task = await self.get_existing_task(task_name, task_args, celery_task_id)
@@ -91,7 +102,10 @@ class IdempotencyManager:
         # Don't execute if task is already completed successfully
         if existing_task.status == 'SUCCESS':
             return False, existing_task
-            
+
+        if take_over:
+            return True, existing_task
+
         # Check if task is stuck (running longer than time limit + 60 seconds)
         if existing_task.status in ['PENDING', 'STARTED', 'RETRY']:
             if existing_task.started_at:
@@ -104,6 +118,34 @@ class IdempotencyManager:
         # Re-execute if previous task failed
         return True, existing_task
     
+    async def check_redeliveries(self, request, task_name: str):
+        """
+        The broker sends a task again when its worker is killed, without any limit.
+        Counts those times and raises WorkerLostTooOften after MAX_REDELIVERIES.
+        """
+        if not (request.delivery_info or {}).get("redelivered"):
+            return
+
+        table = CeleryTaskExecution.__table__
+        counter_name = f"redelivered:{task_name}"
+        session = self.db_client()
+        try:
+            stmt = insert(table).values(
+                task_name=counter_name, task_args_hash=self.create_args_hash(counter_name, {}),
+                celery_task_id=request.id, status='REDELIVERED', result=1,
+            )
+            stmt = stmt.on_conflict_do_update(
+                index_elements=[table.c.task_name, table.c.task_args_hash, table.c.celery_task_id],
+                set_={"result": func.to_jsonb(cast(cast(table.c.result, Text), Integer) + 1)},
+            ).returning(table.c.result)
+            times = (await session.execute(stmt)).scalar_one()
+            await session.commit()
+        finally:
+            await session.close()
+
+        if times > MAX_REDELIVERIES:
+            raise WorkerLostTooOften(f"The worker was lost {times} times while running {task_name}")
+
     async def cleanup_old_tasks(self, time_retention: int = 86400) -> int:
         """
         Delete old task records older than time_retention seconds.

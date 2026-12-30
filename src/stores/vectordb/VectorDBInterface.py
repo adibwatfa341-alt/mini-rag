@@ -51,5 +51,9 @@ class VectorDBInterface(ABC):
         pass
 
     @abstractmethod
+    async def get_existing_ids(self, collection_name: str, record_ids: list) -> set:
+        pass
+
+    @abstractmethod
     async def search_by_vector(self, collection_name: str, vector: list, limit: int) -> List[RetrievedDocument]:
         pass

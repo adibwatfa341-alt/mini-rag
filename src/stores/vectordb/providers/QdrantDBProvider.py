@@ -119,6 +119,18 @@ class QdrantDBProvider(VectorDBInterface):
         )
         return True
 
+    async def get_existing_ids(self, collection_name: str, record_ids: list) -> set:
+        """Which of these chunks have a vector."""
+        if not record_ids or not await self.is_collection_existed(collection_name):
+            return set()
+
+        existing = set()
+        for i in range(0, len(record_ids), 1000):
+            points = self.client.retrieve(collection_name=collection_name, ids=record_ids[i:i + 1000],
+                                          with_payload=False, with_vectors=False)
+            existing.update(point.id for point in points)
+        return existing
+
     async def search_by_vector(self, collection_name: str, vector: list, limit: int = 5):
 
         if not await self.is_collection_existed(collection_name):

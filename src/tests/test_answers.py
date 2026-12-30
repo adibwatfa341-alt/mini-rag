@@ -7,6 +7,7 @@ from controllers import DataController, NLPController, ProcessController
 from controllers.NLPController import get_cited_numbers
 from models.db_schemes import RetrievedDocument
 from stores.llm.LLMEnums import OpenAIEnums
+from stores.llm.LLMInterface import GeneratedText
 from stores.llm.templates.template_parser import TemplateParser
 
 
@@ -49,7 +50,7 @@ class FakeGenerator:
 
     def generate_text(self, prompt, chat_history):
         self.prompt = prompt
-        return self.answer
+        return GeneratedText(self.answer, is_cut=False)
 
 
 def controller(documents, answer="It is four [2].", language="en"):
@@ -69,7 +70,7 @@ DOCUMENTS = [
 async def test_answer_links_citations_to_file_and_page():
     c = controller(DOCUMENTS)
     answer, sources, prompt = await c.answer_rag_question(SimpleNamespace(project_id=1), "how many?")
-    assert answer == "It is four [2]."
+    assert answer == ("It is four [2].", False)
     assert [(s["source"], s["page"], s["cited"]) for s in sources] == [("a.txt", None, False), ("b.pdf", 12, True)]
     assert "b.pdf, page 12" in prompt and "[2]" in prompt
 
@@ -107,3 +108,44 @@ def test_pdf_chunks_keep_their_page(tmp_path):
 def test_upload_validation(name, kind, valid):
     file = SimpleNamespace(filename=name, content_type=kind, size=10)
     assert DataController().validate_uploaded_file(file)[0] is valid
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16", "cp1256"])
+def test_arabic_text_files_in_common_encodings(tmp_path, encoding):
+    (tmp_path / "a.txt").write_bytes("مرحبا بكم\r\nفي المكتبة".encode(encoding))
+    c = ProcessController.__new__(ProcessController)
+    c.project_path = str(tmp_path)
+    assert c.get_file_content("a.txt")[0].page_content == "مرحبا بكم\nفي المكتبة"
+
+
+def test_chunk_size_cannot_pass_the_model_limit(monkeypatch):
+    from pydantic import ValidationError
+    from routes.schemes.data import ProcessRequest
+
+    monkeypatch.setenv("INPUT_DEFAULT_MAX_CHARACTERS", "1000")
+    assert ProcessRequest(chunk_size=1000).chunk_size == 1000
+    with pytest.raises(ValidationError, match="at most 1000"):
+        ProcessRequest(chunk_size=1001)
+
+
+def test_a_damaged_utf8_file_keeps_its_text():
+    text = "مرحبا بكم في المكتبة"
+    decode = ProcessController.decode_text
+    assert decode(text.encode()[:-1]) == text[:-1] + "\ufffd"
+    assert decode(text.encode() + b"\x96") == text + "\ufffd"
+    assert decode("فاتورة، رقم ٣؟ café".encode("cp1256", "ignore")) == "فاتورة، رقم ؟ café"
+
+
+def test_long_arabic_name_fits_the_file_system():
+    name = DataController().get_clean_file_name("كتاب " * 80 + ".PDF")
+    assert name.startswith("كتابكتاب") and name.endswith(".PDF")
+    assert len(name.encode()) <= 200
+    assert DataController().get_clean_file_name("my file.txt") == "myfile.txt"
+
+
+def test_two_processes_can_create_the_project_folder(tmp_path, monkeypatch):
+    from controllers import ProjectController
+    c = ProjectController()
+    c.files_dir = str(tmp_path)
+    monkeypatch.setattr("os.path.exists", lambda path: False)  # the other process was faster
+    assert c.get_project_path(1) == c.get_project_path(1)

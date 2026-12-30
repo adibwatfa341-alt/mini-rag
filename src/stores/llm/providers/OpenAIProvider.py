@@ -1,15 +1,21 @@
-from ..LLMInterface import LLMInterface
+from ..LLMInterface import GeneratedText, LLMInterface
 from ..LLMEnums import OpenAIEnums
 from openai import OpenAI
 import logging
+import re
 from typing import List, Union
+
+# Reasoning models such as Gemma may write their thoughts before the answer. A thought
+# cut off by the token limit has no closing tag, and then there is no answer after it.
+_THOUGHT = re.compile(r'^\s*<(thought|think)>.*?(?:</\1>|\Z)', re.DOTALL)
 
 class OpenAIProvider(LLMInterface):
 
     def __init__(self, api_key: str, api_url: str=None,
                        default_input_max_characters: int=1000,
                        default_generation_max_output_tokens: int=1000,
-                       default_generation_temperature: float=0.1):
+                       default_generation_temperature: float=0.1,
+                       timeout: float=120):
         
         self.api_key = api_key
         self.api_url = api_url
@@ -25,7 +31,9 @@ class OpenAIProvider(LLMInterface):
 
         self.client = OpenAI(
             api_key = self.api_key,
-            base_url = self.api_url if self.api_url and len(self.api_url) else None
+            base_url = self.api_url if self.api_url and len(self.api_url) else None,
+            timeout = timeout,
+            max_retries = 1
         )
 
         self.enums = OpenAIEnums
@@ -70,7 +78,12 @@ class OpenAIProvider(LLMInterface):
             self.logger.error("Error while generating text with OpenAI")
             return None
 
-        return response.choices[0].message.content
+        answer = _THOUGHT.sub("", response.choices[0].message.content or "").strip()
+        if not answer:
+            self.logger.error("The model returned no answer; GENERATION_DEFAULT_MAX_TOKENS may be too low")
+            return None
+
+        return GeneratedText(answer, is_cut=response.choices[0].finish_reason == "length")
 
 
     def embed_text(self, text: Union[str, List[str]], document_type: str = None):

@@ -1,3 +1,4 @@
+import codecs
 import os
 from dataclasses import dataclass, field
 from typing import List, Optional
@@ -37,17 +38,38 @@ class ProcessController(BaseController):
             return None
 
         if file_ext == ProcessingEnum.TXT.value:
-            with open(file_path, encoding="utf-8-sig") as f:
-                return [Document(page_content=f.read())]
+            with open(file_path, "rb") as f:
+                return [Document(page_content=self.clean_text(self.decode_text(f.read())))]
 
         if file_ext == ProcessingEnum.PDF.value:
             with fitz.open(file_path) as pdf:
                 return [
-                    Document(page_content=page.get_text(), metadata={"page": number})
+                    Document(page_content=self.clean_text(page.get_text()), metadata={"page": number})
                     for number, page in enumerate(pdf, start=1)
                 ]
 
         return None
+
+    @staticmethod
+    def decode_text(data: bytes) -> str:
+        """UTF-8, UTF-16 with a BOM, or else Windows-1256, the old Arabic Windows encoding."""
+
+        if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+            return data.decode("utf-16")
+        try:
+            return data.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            # A few damaged bytes in a UTF-8 file: only those are lost. In a Windows-1256
+            # file almost no letter is valid UTF-8.
+            text = data.decode("utf-8-sig", errors="replace")
+            damaged = text.count("\ufffd")
+            letters = sum(c > "\x7f" for c in text) - damaged
+            return text if letters > damaged else data.decode("cp1256")
+
+    @staticmethod
+    def clean_text(text: str) -> str:
+        # Postgres does not accept NUL characters in text
+        return text.replace("\x00", "").replace("\r\n", "\n").replace("\r", "\n")
 
     def process_file_content(self, file_content: List[Document], source: str,
                              chunk_size: int, overlap_size: int) -> List[Document]:

@@ -3,16 +3,19 @@ from helpers.config import get_settings
 import asyncio
 from models.ProjectModel import ProjectModel
 from models.ChunkModel import ChunkModel
+from models.AssetModel import AssetModel
 from controllers import NLPController
 from models import ResponseSignal
 from tqdm.auto import tqdm
+from utils.idempotency_manager import IdempotencyManager, WorkerLostTooOften
 
 import logging
 logger = logging.getLogger(__name__)
 
 @celery_app.task(
                  bind=True, name="tasks.data_indexing.index_data_content",
-                 autoretry_for=(Exception,),
+                 autoretry_for=(Exception,), dont_autoretry_for=(WorkerLostTooOften,),
+                 reject_on_worker_lost=True,
                  retry_kwargs={'max_retries': 3, 'countdown': 60}
                 )
 def index_data_content(self, project_id: int, do_reset: int):
@@ -22,7 +25,8 @@ def index_data_content(self, project_id: int, do_reset: int):
         _index_data_content(self, project_id, do_reset)
     )
 
-async def _index_data_content(task_instance, project_id: int, do_reset: int):
+async def _index_data_content(task_instance, project_id: int, do_reset: int, file_id: str = None):
+    """Embeds the chunks of one file, or of the whole project when there is no file_id."""
 
     db_engine, vectordb_client = None, None
 
@@ -34,6 +38,9 @@ async def _index_data_content(task_instance, project_id: int, do_reset: int):
         vectordb_client, template_parser) = await get_setup_utils()
 
         logger.warning("Setup utils were loaded!")
+
+        await IdempotencyManager(db_client, db_engine).check_redeliveries(
+            task_instance.request, "tasks.data_indexing.index_data_content")
 
         project_model = await ProjectModel.create_instance(
             db_client=db_client
@@ -59,8 +66,16 @@ async def _index_data_content(task_instance, project_id: int, do_reset: int):
             template_parser=template_parser,
         )
 
+        asset_id = None
+        if file_id:
+            asset_model = await AssetModel.create_instance(db_client=db_client)
+            asset = await asset_model.get_asset_record(asset_project_id=project.project_id, asset_name=file_id)
+            if asset is None:
+                raise Exception(f"No assets for file: {file_id}")
+            asset_id = asset.asset_id
+
         has_records = True
-        page_no = 1
+        last_chunk_id = 0
         inserted_items_count = 0
         idx = 0
 
@@ -74,19 +89,19 @@ async def _index_data_content(task_instance, project_id: int, do_reset: int):
         )
 
         # setup batching
-        total_chunks_count = await chunk_model.get_total_chunks_count(project_id=project.project_id)
+        total_chunks_count = await chunk_model.get_total_chunks_count(project_id=project.project_id, asset_id=asset_id)
         pbar = tqdm(total=total_chunks_count, desc="Vector Indexing", position=0)
 
         while has_records:
-            page_chunks = await chunk_model.get_project_chunks(project_id=project.project_id, page_no=page_no)
-            if len(page_chunks):
-                page_no += 1
-            
+            page_chunks = await chunk_model.get_project_chunks(
+                project_id=project.project_id, asset_id=asset_id, after_id=last_chunk_id)
+
             if not page_chunks or len(page_chunks) == 0:
                 has_records = False
                 break
 
             chunks_ids =  [ c.chunk_id for c in page_chunks ]
+            last_chunk_id = chunks_ids[-1]
             idx += len(page_chunks)
             
             is_inserted = await nlp_controller.index_into_vector_db(

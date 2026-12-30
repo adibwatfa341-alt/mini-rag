@@ -10,14 +10,20 @@ from models import ResponseSignal
 from models.enums.AssetTypeEnum import AssetTypeEnum
 from controllers import ProcessController
 from controllers import NLPController
-from utils.idempotency_manager import IdempotencyManager
+from utils.idempotency_manager import IdempotencyManager, WorkerLostTooOften
 
 import logging
 logger = logging.getLogger(__name__)
 
+
+class NoReadableText(Exception):
+    """None of the files could be read. The page knows this error by its name."""
+
+
 @celery_app.task(
                  bind=True, name="tasks.file_processing.process_project_files",
-                 autoretry_for=(Exception,),
+                 autoretry_for=(Exception,), dont_autoretry_for=(WorkerLostTooOften,),
+                 reject_on_worker_lost=True,
                  retry_kwargs={'max_retries': 3, 'countdown': 60}
                 )
 def process_project_files(self, project_id: int, 
@@ -28,6 +34,11 @@ def process_project_files(self, project_id: int,
         _process_project_files(self, project_id, file_id, chunk_size,
                                overlap_size, do_reset)
     )
+
+
+def is_second_attempt(request) -> bool:
+    """A retry, or a message the broker sent again because its worker was lost."""
+    return bool(request.retries or (request.delivery_info or {}).get("redelivered"))
 
 
 async def _process_project_files(task_instance, project_id: int, 
@@ -61,12 +72,15 @@ async def _process_project_files(task_instance, project_id: int,
 
         settings = get_settings()
 
+        await idempotency_manager.check_redeliveries(task_instance.request, task_name)
+
         # Check if task should execute (600 seconds = 10 minutes timeout)
         should_execute, existing_task = await idempotency_manager.should_execute_task(
             task_name=task_name,
             task_args=task_args,
             celery_task_id=task_instance.request.id,
-            task_time_limit=settings.CELERY_TASK_TIME_LIMIT
+            task_time_limit=settings.CELERY_TASK_TIME_LIMIT,
+            take_over=is_second_attempt(task_instance.request)
         )
 
         if not should_execute:
@@ -142,7 +156,7 @@ async def _process_project_files(task_instance, project_id: int,
         process_controller = ProcessController(project_id=project_id)
 
         no_records = 0
-        no_files = 0
+        failed_files = []
 
         chunk_model = await ChunkModel.create_instance(
                             db_client=db_client
@@ -150,65 +164,71 @@ async def _process_project_files(task_instance, project_id: int,
 
         collection_name = nlp_controller.create_collection_name(project_id=project.project_id)
 
-        if do_reset == 1:
-            # delete associated vectors collection
-            _ = await vectordb_client.delete_collection(collection_name=collection_name)
-
-            # delete associated chunks
-            _ = await chunk_model.delete_chunks_by_project_id(
-                project_id=project.project_id
-            )
-
+        # Read everything before deleting anything. One bad file must not stop the others.
+        files_chunks = []
         for asset in project_files:
 
-            asset_id, file_id = asset.asset_id, asset.asset_name
-            source = (asset.asset_config or {}).get("original_name") or file_id
+            asset_name = asset.asset_name
+            source = (asset.asset_config or {}).get("original_name") or asset_name
 
-            file_content = process_controller.get_file_content(file_id=file_id)
+            try:
+                file_content = process_controller.get_file_content(file_id=asset_name)
+                if file_content is None:
+                    raise FileNotFoundError("the file is missing or its type is not supported")
 
-            if file_content is None:
-                logger.error(f"Error while processing file: {file_id}")
+                file_chunks = process_controller.process_file_content(
+                    file_content=file_content,
+                    source=source,
+                    chunk_size=chunk_size,
+                    overlap_size=overlap_size
+                )
+            except Exception as e:
+                logger.error(f"Error while processing file: {asset_name} | {e}")
+                failed_files.append(asset_name)
                 continue
-
-            file_chunks = process_controller.process_file_content(
-                file_content=file_content,
-                source=source,
-                chunk_size=chunk_size,
-                overlap_size=overlap_size
-            )
-
-            # Processing a file again (or a retry) replaces its chunks and their vectors
-            old_chunk_ids = await chunk_model.get_asset_chunk_ids(asset_id=asset_id)
-            if old_chunk_ids:
-                await vectordb_client.delete_by_ids(collection_name=collection_name, record_ids=old_chunk_ids)
-                await chunk_model.delete_chunks_by_ids(chunk_ids=old_chunk_ids)
 
             if len(file_chunks) == 0:
-                logger.error(f"No text found in file: {file_id}")
-                continue
+                logger.error(f"No text found in file: {asset_name}")
+                failed_files.append(asset_name)
 
-            file_chunks_records = [
-                DataChunk(
-                    chunk_text=chunk.page_content,
-                    chunk_metadata=chunk.metadata,
-                    chunk_order=i+1,
-                    chunk_project_id=project.project_id,
-                    chunk_asset_id=asset_id
-                )
-                for i, chunk in enumerate(file_chunks)
-            ]
+            files_chunks.append((asset.asset_id, file_chunks))
 
-            no_records += await chunk_model.insert_many_chunks(chunks=file_chunks_records)
-            no_files += 1
+        if not any(file_chunks for _, file_chunks in files_chunks):
+            raise NoReadableText(f"No file could be read for project_id: {project.project_id}")
 
-        if no_files == 0:
-            raise Exception(f"No file could be read for project_id: {project.project_id}")
+        # Every file that was read is replaced below, with its vectors. Nothing else is deleted: a
+        # file that failed, or was added meanwhile, keeps its chunks. do_reset is for the next task,
+        # which then builds the vector collection again; never for a single file.
+        do_reset = 1 if do_reset == 1 and not file_id else 0
+
+        async def delete_vectors(chunk_ids):
+            await vectordb_client.delete_by_ids(collection_name=collection_name, record_ids=chunk_ids)
+
+        for asset_id, file_chunks in files_chunks:
+
+            # Processing a file again (or a retry) replaces its chunks and their vectors
+            no_records += await chunk_model.replace_asset_chunks(
+                asset_id=asset_id,
+                chunks=[
+                    DataChunk(
+                        chunk_text=chunk.page_content,
+                        chunk_metadata=chunk.metadata,
+                        chunk_order=i+1,
+                        chunk_project_id=project.project_id,
+                        chunk_asset_id=asset_id
+                    )
+                    for i, chunk in enumerate(file_chunks)
+                ],
+                delete_vectors=delete_vectors
+            )
 
         result = {
             "signal": ResponseSignal.PROCESSING_SUCCESS.value,
             "inserted_chunks": no_records,
-            "processed_files": no_files,
+            "processed_files": len(project_files) - len(failed_files),
+            "failed_files": failed_files,
             "project_id": project_id,
+            "file_id": file_id,
             "do_reset": do_reset
         }
 
@@ -229,11 +249,14 @@ async def _process_project_files(task_instance, project_id: int,
         logger.error(f"Task failed: {str(e)}")
         # A retry has the same celery task id. Left as STARTED, it would be skipped.
         if task_record:
-            await idempotency_manager.update_task_status(
-                execution_id=task_record.execution_id,
-                status='FAILURE',
-                result={"error": str(e)}
-            )
+            try:
+                await idempotency_manager.update_task_status(
+                    execution_id=task_record.execution_id,
+                    status='FAILURE',
+                    result={"error": str(e)}
+                )
+            except Exception as status_error:
+                logger.error(f"Could not save the task failure: {status_error}")
         raise
     finally:
         try:

@@ -7,14 +7,16 @@ import aiofiles
 from models import ResponseSignal
 import logging
 from .schemes.data import ProcessRequest
+from .schemes.project import ProjectId
 from models.ProjectModel import ProjectModel
 from models.ChunkModel import ChunkModel
 from models.AssetModel import AssetModel
 from models.db_schemes import DataChunk, Asset
 from models.enums.AssetTypeEnum import AssetTypeEnum
 from controllers import NLPController
-from tasks.file_processing import process_project_files
+from tasks.file_processing import NoReadableText, process_project_files
 from tasks.process_workflow import process_and_push_workflow
+from celery_app import celery_app
 
 logger = logging.getLogger('uvicorn.error')
 
@@ -24,7 +26,7 @@ data_router = APIRouter(
 )
 
 @data_router.post("/upload/{project_id}")
-async def upload_data(request: Request, project_id: int, file: UploadFile,
+async def upload_data(request: Request, project_id: ProjectId, file: UploadFile,
                       app_settings: Settings = Depends(get_settings)):
         
     
@@ -93,7 +95,7 @@ async def upload_data(request: Request, project_id: int, file: UploadFile,
         )
 
 @data_router.post("/process/{project_id}")
-async def process_endpoint(request: Request, project_id: int, process_request: ProcessRequest):
+async def process_endpoint(request: Request, project_id: ProjectId, process_request: ProcessRequest):
 
     chunk_size = process_request.chunk_size
     overlap_size = process_request.overlap_size
@@ -115,7 +117,7 @@ async def process_endpoint(request: Request, project_id: int, process_request: P
     )
 
 @data_router.post("/process-and-push/{project_id}")
-async def process_and_push_endpoint(request: Request, project_id: int, process_request: ProcessRequest):
+async def process_and_push_endpoint(request: Request, project_id: ProjectId, process_request: ProcessRequest):
 
     chunk_size = process_request.chunk_size
     overlap_size = process_request.overlap_size
@@ -135,3 +137,67 @@ async def process_and_push_endpoint(request: Request, project_id: int, process_r
             "workflow_task_id": workflow_task.id
         }
     )
+
+@data_router.get("/files/{project_id}")
+async def list_files(request: Request, project_id: ProjectId):
+
+    asset_model = await AssetModel.create_instance(
+        db_client=request.app.db_client
+    )
+
+    records = await asset_model.get_assets_with_chunk_ids(
+        asset_project_id=project_id,
+        asset_type=AssetTypeEnum.FILE.value,
+    )
+
+    nlp_controller = NLPController(
+        vectordb_client=request.app.vectordb_client,
+        generation_client=request.app.generation_client,
+        embedding_client=request.app.embedding_client,
+        template_parser=request.app.template_parser,
+    )
+    # A chunk without a vector can not be found by a question
+    indexed_ids = await request.app.vectordb_client.get_existing_ids(
+        collection_name=nlp_controller.create_collection_name(project_id=project_id),
+        record_ids=[chunk_id for _, chunk_ids in records for chunk_id in chunk_ids],
+    )
+
+    return {
+        "files": [
+            {
+                "file_id": asset.asset_name,
+                "name": (asset.asset_config or {}).get("original_name") or asset.asset_name,
+                "chunks": len(chunk_ids),
+                "indexed_chunks": len(indexed_ids.intersection(chunk_ids)),
+            }
+            for asset, chunk_ids in records
+        ]
+    }
+
+# Not async: reading a task result blocks, so FastAPI runs this one in a thread
+@data_router.get("/tasks/{workflow_task_id}")
+def get_workflow_status(workflow_task_id: str):
+    """
+    Where a process-and-push request stands: processing, retrying, failed or ready.
+    retrying and failed also have a reason: unreadable (the file), indexing or server.
+    """
+
+    workflow = celery_app.AsyncResult(workflow_task_id)
+    if workflow.state != "SUCCESS":
+        return _task_status(workflow, "server")
+
+    # The workflow task only starts these two; the second waits for the first
+    process_task = celery_app.AsyncResult(workflow.result["process_task_id"])
+    if process_task.state != "SUCCESS":
+        is_unreadable = type(process_task.result).__name__ == NoReadableText.__name__
+        return _task_status(process_task, "unreadable" if is_unreadable else "server")
+
+    push_task = celery_app.AsyncResult(workflow.result["workflow_id"])
+    if push_task.state != "SUCCESS":
+        return _task_status(push_task, "indexing")
+
+    return {"status": "ready", "chunks": process_task.result["inserted_chunks"]}
+
+def _task_status(task, reason: str) -> dict:
+    status = {"RETRY": "retrying", "FAILURE": "failed", "REVOKED": "failed", "IGNORED": "failed"}.get(task.state)
+    return {"status": status, "reason": reason} if status else {"status": "processing"}
