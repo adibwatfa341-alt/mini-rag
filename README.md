@@ -1,151 +1,140 @@
 # mini-rag
 
-This is a minimal implementation of the RAG model for question answering.
+Ask questions about your own TXT and PDF files, in Arabic or English, and get an answer that shows **which file and page it came from**.
 
-## The Course
+FastAPI · Celery · PostgreSQL + PGVector · Qdrant · RabbitMQ · Redis · Docker Compose
 
-This is an educational project where all of the codes where explained (step by step) via a set of `Arabic` youtube videos. Please check the list:
+## How it works
 
-| # | Title                                    | Link                                                                                                 | Codes                                              |
-|---|------------------------------------------|------------------------------------------------------------------------------------------------------|----------------------------------------------------|
-| 1 | About the Course ماذا ولمـــاذا          | [Video](https://www.youtube.com/watch?v=Vv6e2Rb1Q6w&list=PLvLvlVqNQGHCUR2p0b8a0QpVjDUg50wQj)         | NA                                                 |
-| 2 | What will we build ماذا سنبنى في المشروع | [Video](https://www.youtube.com/watch?v=_l5S5CdxE-Q&list=PLvLvlVqNQGHCUR2p0b8a0QpVjDUg50wQj&index=2) | NA                                                 |
-| 3 | Setup your tools الأدوات الأساسية        | [Video](https://www.youtube.com/watch?v=VSFbkFRAT4w&list=PLvLvlVqNQGHCUR2p0b8a0QpVjDUg50wQj&index=3) | NA                                                 |
-| 4 | Project Architecture                     | [Video](https://www.youtube.com/watch?v=Ei_nBwBbFUQ&list=PLvLvlVqNQGHCUR2p0b8a0QpVjDUg50wQj&index=4) | [branch](https://github.com/bakrianoo/mini-rag/tree/tut-001) |
-| 5 | Welcome to FastAPI                       | [Video](https://www.youtube.com/watch?v=cpOuCdzN_Mo&list=PLvLvlVqNQGHCUR2p0b8a0QpVjDUg50wQj&index=5) | [branch](https://github.com/bakrianoo/mini-rag/tree/tut-002) |
-| 6 | Nested Routes + Env Values               | [Video](https://www.youtube.com/watch?v=CrR2Bz2Y7Hw&list=PLvLvlVqNQGHCUR2p0b8a0QpVjDUg50wQj&index=6) | [branch](https://github.com/bakrianoo/mini-rag/tree/tut-003) |
-| 7 | Uploading a File                         | [Video](https://www.youtube.com/watch?v=5alMKCbFqWs&list=PLvLvlVqNQGHCUR2p0b8a0QpVjDUg50wQj&index=7) | [branch](https://github.com/bakrianoo/mini-rag/tree/tut-004) |
-| 8 | File Processing                         | [Video](https://www.youtube.com/watch?v=gQgr2iwtSBw) | [branch](https://github.com/bakrianoo/mini-rag/tree/tut-005) |
-| 9 | Docker - MongoDB - Motor                         | [Video](https://www.youtube.com/watch?v=2NOKWm0xJAk) | [branch](https://github.com/bakrianoo/mini-rag/tree/tut-006) |
-| 10 | Mongo Schemes and Models                        | [Video](https://www.youtube.com/watch?v=zgcnnMJXXV8) | [branch](https://github.com/bakrianoo/mini-rag/tree/tut-007) |
-| 11 | Mongo Indexing                        | [Video](https://www.youtube.com/watch?v=iO8FAmUVcjE) | [branch](https://github.com/bakrianoo/mini-rag/tree/tut-008) |
-| 12 | Data Pipeline Enhancements                        | [Video](https://www.youtube.com/watch?v=4x1DuezZBDU) | [branch](https://github.com/bakrianoo/mini-rag/tree/tut-008) |
-| 13 | Checkpoint-1                        | [Video](https://www.youtube.com/watch?v=7xIsZkCisPk) | [branch](https://github.com/bakrianoo/mini-rag/tree/tut-008) |
-| 14 | LLM Factory                        | [Video](https://www.youtube.com/watch?v=5TKRIFtIQAY) | [branch](https://github.com/bakrianoo/mini-rag/tree/tut-008) |
-| 15 | Vector DB Factory                        | [Video](https://www.youtube.com/watch?v=JtS9UkvF_10) | [branch](https://github.com/bakrianoo/mini-rag/tree/tut-009) |
-| 16 | Semantic Search                       | [Video](https://www.youtube.com/watch?v=V3swQKokJW8) | [branch](https://github.com/bakrianoo/mini-rag/tree/tut-010) |
-| 17 | Augmented Answers                       | [Video](https://www.youtube.com/watch?v=1Wx8BoM5pLU) | [branch](https://github.com/bakrianoo/mini-rag/tree/tut-011) |
-| 18 | Checkpoint-1 + Fix Issues                       | [Video](https://youtu.be/6zG4Idxldvg) | [branch](https://github.com/bakrianoo/mini-rag/tree/tut-012) |
-| 19 | Ollama Local LLM Server                       | [Video](https://youtu.be/-epZ1hAAtrs) | [branch](https://github.com/bakrianoo/mini-rag/tree/tut-012) |
-| 20 | From Mongo to Postgres + SQLAlchemy & Alembic                       | [Video](https://www.youtube.com/watch?v=BVOq7Ek2Up0) | [branch](https://github.com/bakrianoo/mini-rag/tree/tut-013) |
-| 21 | The way to PgVector                       | [Video](https://www.youtube.com/watch?v=g99yq5zlYAE) | [branch](https://github.com/bakrianoo/mini-rag/tree/tut-014) |
-| 22 | App Deployments 1/2                       | [Video](https://www.youtube.com/watch?v=7QRPnAbVssg) | [branch](https://github.com/bakrianoo/mini-rag/tree/tut-015) |
-| 22 | App Deployments 2/2                       | [Video](https://www.youtube.com/watch?v=qJ5Hdyc4hDc) | [branch](https://github.com/bakrianoo/mini-rag/tree/tut-015) |
-| 24 | Celery Workers 1/2                       | [Video](https://www.youtube.com/watch?v=pX-iWWT2TJo) | [branch](https://github.com/bakrianoo/mini-rag/tree/tut-016) |
-| 25 | Celery Workers 2/2                       | [Video](https://www.youtube.com/watch?v=SZ5Aznjf8Kc) | [branch](https://github.com/bakrianoo/mini-rag/tree/tut-017) |
-
-
-
-
-## Requirements
-
-- Python 3.10
-
-#### Install Dependencies
-
-```bash
-sudo apt update
-sudo apt install libpq-dev gcc python3-dev
+```mermaid
+flowchart LR
+    A[Upload TXT / PDF] --> B[Celery: split by sentence, keep the page]
+    B --> C[Embed: local model, Cohere or OpenAI]
+    C --> D[(PGVector or Qdrant)]
+    Q[Question] --> D
+    D --> E[LLM answers from the found text]
+    E --> F[Answer + file, page, score]
 ```
 
-#### Install Python using MiniConda
+An answer looks like this:
 
-1) Download and install MiniConda from [here](https://docs.anaconda.com/free/miniconda/#quick-command-line-install)
-2) Create a new environment using the following command:
-```bash
-$ conda create -n mini-rag python=3.10
-```
-3) Activate the environment:
-```bash
-$ conda activate mini-rag
-```
-
-### (Optional) Setup you command line interface for better readability
-
-```bash
-export PS1="\[\033[01;32m\]\u@\h:\w\n\[\033[00m\]\$ "
+```json
+{
+  "signal": "rag_answer_success",
+  "answer": "No, open fires are forbidden all year [1].",
+  "sources": [
+    {"number": 1, "cited": true, "source": "Cedar trail.pdf", "page": 3, "score": 0.73, "chunk_id": 9, "text": "..."}
+  ]
+}
 ```
 
-### (Optional) Run Ollama Local LLM Server using Colab + Ngrok
+`cited` is true when the answer refers to that source by its number.
 
-- Check the [notebook](https://colab.research.google.com/drive/1KNi3-9KtP-k-93T3wRcmRe37mRmGhL9p?usp=sharing) + [Video](https://youtu.be/-epZ1hAAtrs)
+## Where it started, and what I changed
 
-## Installation
+I learned RAG with the Arabic [mini-RAG course](https://github.com/bakrianoo/mini-rag) by Abu Bakr Soliman (Apache License 2.0). The architecture comes from that course: I wrote lessons 1 to 7 step by step (see the first commits), then imported the code of lesson 17 as a base. The commits after the import are what is different here:
 
-### Install the required packages
+**New**
+- Answers list their sources: file name, page number, score, and whether the answer cited them.
+- A splitter that cuts at sentence ends, with Arabic punctuation (`؟ ؛`), and works on PDF text and very long lines.
+- Embeddings on the CPU without an API key (`EMBEDDING_BACKEND="LOCAL"`).
+- Measured retrieval (below) and automated tests.
 
-```bash
-$ pip install -r requirements.txt
-```
+**Fixed**
+- The app containers ran the migrations and then stopped. Migrations now run once, in their own service.
+- A failed task was marked as still running, so its retry was skipped.
+- The same processing request could not run twice, and running it again duplicated chunks and vectors.
+- Cohere embedded questions as if they were documents, and its prompt was cut before the question.
+- The PGVector query could not use the HNSW index.
+- The Qdrant backend did not work.
+- The `file_id` returned by the upload was not accepted by the processing endpoint.
 
-### Setup the environment variables
+## Retrieval results
 
-```bash
-$ cp .env.example .env
-```
+40 questions (20 Arabic and 16 English in the language of the document, 4 across languages) on 6 short documents. Hit@k means the text that answers the question is inside the first k chunks. Model: `paraphrase-multilingual-MiniLM-L12-v2`.
 
-### Run Alembic Migration
+Text as it comes out of a PDF, with a line break every 70 characters:
 
-```bash
-$ alembic upgrade head
-```
+| Splitter | Chunks | Hit@1 | Hit@3 | Hit@5 | MRR |
+|---|---|---|---|---|---|
+| Course, size 100 (its default) | 59 | 50% | 72% | 78% | 0.62 |
+| Course, size 500 | 17 | 57% | 92% | 95% | 0.73 |
+| **Mine, size 250 (default here)** | 36 | **72%** | 85% | **95%** | **0.81** |
 
-Set your environment variables in the `.env` file. Like `OPENAI_API_KEY` value.
+Clean text with one paragraph per line:
 
-## Run Docker Compose Services
+| Splitter | Chunks | Hit@1 | Hit@3 | Hit@5 | MRR |
+|---|---|---|---|---|---|
+| Course, size 100 (its default) | 36 | 72% | 88% | 92% | 0.82 |
+| **Mine, size 250 (default here)** | 36 | 70% | 85% | 95% | 0.80 |
 
-```bash
-$ cd docker
-$ cp .env.example .env
-```
-
-- update `.env` with your credentials
-
-
-
-```bash
-$ cd docker
-$ sudo docker compose up -d
-```
-
-## Access Services
-
-- **FastAPI**: http://localhost:8000
-- **Flower Dashboard**: http://localhost:5555 (admin/password from env)
-- **Grafana**: http://localhost:3000
-- **Prometheus**: http://localhost:9090
-
-## Run the FastAPI server (Development Mode)
+What this says: on clean text the two are about the same. The gain is on PDF text, where the course splitter depends on the line breaks. One question is 2.5 points, and I wrote the documents and questions for this test, so small differences mean nothing. Run it on your own files before trusting a number.
 
 ```bash
-$ uvicorn main:app --reload --host 0.0.0.0 --port 5000
+cd src
+python -m evaluation.run
 ```
 
-# Celery (Development Mode)
+It needs no database and no API key. The data is in `src/evaluation/data`.
 
-For development, you can run Celery services manually instead of using Docker:
-
-To Run the **Celery worker**, you need to run the following command in a separate terminal:
+## Run it with Docker
 
 ```bash
-$ python -m celery -A celery_app worker --queues=default,file_processing,data_indexing --loglevel=info
+cd docker/env
+for f in app postgres grafana postgres-exporter rabbitmq redis; do cp .env.example.$f .env.$f; done
+# put your OPENAI_API_KEY in .env.app, and change the passwords
+cd ..
+docker compose up -d --build
 ```
 
-To run the **Beat scheduler**, you can run the following command in a separate terminal:
+- API docs: http://localhost:8000/docs
+- Flower (tasks): http://localhost:5555, user `admin`
+
+The first indexing downloads the embedding model (about 220 MB). See [docker/README.md](docker/README.md) for monitoring and volumes.
+
+## Run it for development
+
+Python 3.10. On Windows, add `--pool=solo` to the worker command.
 
 ```bash
-$ python -m celery -A celery_app beat --loglevel=info
+python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
+pip install -r src/requirements-dev.txt
+cd docker && docker compose up -d pgvector rabbitmq redis
+cd ../src && cp .env.example .env                      # put your keys here
+(cd models/db_schemes/minirag && alembic upgrade head)
+
+uvicorn main:app --reload --port 8000
+python -m celery -A celery_app worker --queues=default,file_processing,data_indexing --loglevel=info
 ```
 
-To Run **Flower Dashboard**, you can run the following command in a separate terminal:
+## API
+
+| Method | Path | What it does |
+|---|---|---|
+| POST | `/api/v1/data/upload/{project_id}` | Upload a file, returns `file_id` |
+| POST | `/api/v1/data/process/{project_id}` | Split one file (`file_id`) or all files |
+| POST | `/api/v1/data/process-and-push/{project_id}` | Split and index in one go |
+| POST | `/api/v1/nlp/index/push/{project_id}` | Index the chunks |
+| GET | `/api/v1/nlp/index/info/{project_id}` | Index size |
+| POST | `/api/v1/nlp/index/search/{project_id}` | Search only |
+| POST | `/api/v1/nlp/index/answer/{project_id}` | Answer with sources |
+
+A Postman collection is in `src/assets/mini-rag.postman_collection.json`.
+
+## Tests
 
 ```bash
-$ python -m celery -A celery_app flower --conf=flowerconfig.py
+cd src
+pytest                          # the integration tests need the pgvector container
+pytest -m "not integration"     # without Docker
 ```
 
+## Limits
 
-open your browser and go to `http://localhost:5555` to see the dashboard.
+- No login and no rate limit: do not put it on the open internet as it is.
+- Scanned PDFs without a text layer are not read (no OCR).
+- Search is by meaning only, so exact codes such as `E04` can rank below similar text.
 
-## POSTMAN Collection
+## License
 
-Download the POSTMAN collection from [/assets/mini-rag-app.postman_collection.json](/assets/mini-rag-app.postman_collection.json)
+Apache License 2.0, the same as the course. See [LICENSE](LICENSE).
