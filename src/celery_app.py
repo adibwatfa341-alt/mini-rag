@@ -73,7 +73,7 @@ celery_app.conf.update(
     task_time_limit=settings.CELERY_TASK_TIME_LIMIT,
 
     # Result backend - Store results for status tracking
-    task_ignore_resul=False,
+    task_ignore_result=False,
     result_expires=3600,
 
     # Worker settings
@@ -88,6 +88,7 @@ celery_app.conf.update(
     task_routes={
         "tasks.file_processing.process_project_files": {"queue": "file_processing"},
         "tasks.data_indexing.index_data_content": {"queue": "data_indexing"},
+        "tasks.process_workflow.push_after_process_task": {"queue": "data_indexing"},
         "tasks.process_workflow.process_and_push_workflow": {"queue": "file_processing"},
         "tasks.maintenance.clean_celery_executions_table": {"queue": "default"},
     },
@@ -95,7 +96,7 @@ celery_app.conf.update(
     beat_schedule={
         'cleanup-old-task-records': {
             'task': "tasks.maintenance.clean_celery_executions_table",
-            'schedule': 10,
+            'schedule': 3600,
             'args': ()
         }
     },

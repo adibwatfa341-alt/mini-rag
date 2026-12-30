@@ -1,7 +1,6 @@
 from celery_app import celery_app, get_setup_utils
 from helpers.config import get_settings
 import asyncio
-from fastapi.responses import JSONResponse
 from models.ProjectModel import ProjectModel
 from models.ChunkModel import ChunkModel
 from controllers import NLPController
@@ -50,12 +49,6 @@ async def _index_data_content(task_instance, project_id: int, do_reset: int):
 
         if not project:
 
-            task_instance.update_state(
-                state="FAILURE",
-                meta={
-                    "signal": ResponseSignal.PROJECT_NOT_FOUND_ERROR.value
-                }
-            )
 
             raise Exception(f"No project found for project_id: {project_id}")
     
@@ -85,7 +78,7 @@ async def _index_data_content(task_instance, project_id: int, do_reset: int):
         pbar = tqdm(total=total_chunks_count, desc="Vector Indexing", position=0)
 
         while has_records:
-            page_chunks = await chunk_model.get_poject_chunks(project_id=project.project_id, page_no=page_no)
+            page_chunks = await chunk_model.get_project_chunks(project_id=project.project_id, page_no=page_no)
             if len(page_chunks):
                 page_no += 1
             
@@ -103,27 +96,13 @@ async def _index_data_content(task_instance, project_id: int, do_reset: int):
             )
 
             if not is_inserted:
-                
 
-                task_instance.update_state(
-                    state="FAILURE",
-                    meta={
-                        "signal": ResponseSignal.INSERT_INTO_VECTORDB_ERROR.value
-                    }
-                )
 
                 raise Exception(f"can not insert into vectorDB | project_id: {project_id}")
 
             pbar.update(len(page_chunks))
             inserted_items_count += len(page_chunks)
         
-
-        task_instance.update_state(
-            state="SUCCESS",
-            meta={
-                "signal": ResponseSignal.INSERT_INTO_VECTORDB_SUCCESS.value,
-            }
-        )
 
         return {
                 "signal": ResponseSignal.INSERT_INTO_VECTORDB_SUCCESS.value,

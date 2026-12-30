@@ -1,6 +1,7 @@
 from celery_app import celery_app, get_setup_utils
 from helpers.config import get_settings
 import asyncio
+from celery.exceptions import Ignore
 from models.ProjectModel import ProjectModel
 from models.ChunkModel import ChunkModel
 from models.AssetModel import AssetModel
@@ -35,6 +36,7 @@ async def _process_project_files(task_instance, project_id: int,
 
     
     db_engine, vectordb_client = None, None
+    idempotency_manager, task_record = None, None
     
     try:
 
@@ -68,10 +70,11 @@ async def _process_project_files(task_instance, project_id: int,
         )
 
         if not should_execute:
-            logger.warning(f"Can not handle th task | status: {existing_task.status}")
-            return existing_task.result
+            if existing_task.status == 'SUCCESS':
+                return existing_task.result
+            logger.warning(f"Task is already running | status: {existing_task.status}")
+            raise Ignore()
 
-        task_record = None
         if existing_task:
             # Update existing task with new celery task ID
             await idempotency_manager.update_task_status(
@@ -113,7 +116,6 @@ async def _process_project_files(task_instance, project_id: int,
                 db_client=db_client
             )
 
-        project_files_ids = {}
         if file_id:
             asset_record = await asset_model.get_asset_record(
                 asset_project_id=project.project_id,
@@ -121,25 +123,9 @@ async def _process_project_files(task_instance, project_id: int,
             )
 
             if asset_record is None:
-                task_instance.update_state(
-                    state="FAILURE",
-                    meta={
-                        "signal": ResponseSignal.FILE_ID_ERROR.value,
-                    }
-                )
-
-                # Update task status to FAILURE
-                await idempotency_manager.update_task_status(
-                    execution_id=task_record.execution_id,
-                    status='FAILURE',
-                    result={"signal": ResponseSignal.FILE_ID_ERROR.value}
-                )
-
                 raise Exception(f"No assets for file: {file_id}")
 
-            project_files_ids = {
-                asset_record.asset_id: asset_record.asset_name
-            }
+            project_files = [asset_record]
         
         else:
             
@@ -149,26 +135,7 @@ async def _process_project_files(task_instance, project_id: int,
                 asset_type=AssetTypeEnum.FILE.value,
             )
 
-            project_files_ids = {
-                record.asset_id: record.asset_name
-                for record in project_files
-            }
-
-        if len(project_files_ids) == 0:
-
-            task_instance.update_state(
-                state="FAILURE",
-                meta={
-                    "signal": ResponseSignal.NO_FILES_ERROR.value,
-                }
-            )
-
-            # Update task status to FAILURE
-            await idempotency_manager.update_task_status(
-                execution_id=task_record.execution_id,
-                status='FAILURE',
-                result={"signal": ResponseSignal.NO_FILES_ERROR.value,}
-            )
+        if len(project_files) == 0:
 
             raise Exception(f"No files found for project_id: {project.project_id}")
         
@@ -181,9 +148,10 @@ async def _process_project_files(task_instance, project_id: int,
                             db_client=db_client
                         )
 
+        collection_name = nlp_controller.create_collection_name(project_id=project.project_id)
+
         if do_reset == 1:
             # delete associated vectors collection
-            collection_name = nlp_controller.create_collection_name(project_id=project.project_id)
             _ = await vectordb_client.delete_collection(collection_name=collection_name)
 
             # delete associated chunks
@@ -191,7 +159,10 @@ async def _process_project_files(task_instance, project_id: int,
                 project_id=project.project_id
             )
 
-        for asset_id, file_id in project_files_ids.items():
+        for asset in project_files:
+
+            asset_id, file_id = asset.asset_id, asset.asset_name
+            source = (asset.asset_config or {}).get("original_name") or file_id
 
             file_content = process_controller.get_file_content(file_id=file_id)
 
@@ -201,15 +172,20 @@ async def _process_project_files(task_instance, project_id: int,
 
             file_chunks = process_controller.process_file_content(
                 file_content=file_content,
-                file_id=file_id,
+                source=source,
                 chunk_size=chunk_size,
                 overlap_size=overlap_size
             )
 
-            if file_chunks is None or len(file_chunks) == 0:
-                
-                logger.error(f"No chunks for file_id: {file_id}")
-                pass
+            # Processing a file again (or a retry) replaces its chunks and their vectors
+            old_chunk_ids = await chunk_model.get_asset_chunk_ids(asset_id=asset_id)
+            if old_chunk_ids:
+                await vectordb_client.delete_by_ids(collection_name=collection_name, record_ids=old_chunk_ids)
+                await chunk_model.delete_chunks_by_ids(chunk_ids=old_chunk_ids)
+
+            if len(file_chunks) == 0:
+                logger.error(f"No text found in file: {file_id}")
+                continue
 
             file_chunks_records = [
                 DataChunk(
@@ -225,31 +201,39 @@ async def _process_project_files(task_instance, project_id: int,
             no_records += await chunk_model.insert_many_chunks(chunks=file_chunks_records)
             no_files += 1
 
-        task_instance.update_state(
-            state="SUCCESS",
-            meta={
-                "signal": ResponseSignal.PROCESSING_SUCCESS.value,
-            }
-        )
+        if no_files == 0:
+            raise Exception(f"No file could be read for project_id: {project.project_id}")
 
+        result = {
+            "signal": ResponseSignal.PROCESSING_SUCCESS.value,
+            "inserted_chunks": no_records,
+            "processed_files": no_files,
+            "project_id": project_id,
+            "do_reset": do_reset
+        }
+
+        # The full result is stored: a redelivered task returns it to the next task in the chain
         await idempotency_manager.update_task_status(
             execution_id=task_record.execution_id,
             status='SUCCESS',
-            result={"signal": ResponseSignal.PROCESSING_SUCCESS.value}
+            result=result
         )
 
         logger.warning(f"inserted_chunks: {no_records}")
 
-        return {
-                    "signal": ResponseSignal.PROCESSING_SUCCESS.value,
-                    "inserted_chunks": no_records,
-                    "processed_files": no_files,
-                    "project_id": project_id,
-                    "do_reset": do_reset
-                }
-    
+        return result
+
+    except Ignore:
+        raise
     except Exception as e:
         logger.error(f"Task failed: {str(e)}")
+        # A retry has the same celery task id. Left as STARTED, it would be skipped.
+        if task_record:
+            await idempotency_manager.update_task_status(
+                execution_id=task_record.execution_id,
+                status='FAILURE',
+                result={"error": str(e)}
+            )
         raise
     finally:
         try:

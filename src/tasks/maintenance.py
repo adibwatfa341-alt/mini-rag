@@ -6,6 +6,9 @@ from utils.idempotency_manager import IdempotencyManager
 import logging
 logger = logging.getLogger(__name__)
 
+# Longer than any task plus its retries, so a running task keeps its record
+TASK_RETENTION_SECONDS = 86400
+
 @celery_app.task(
                  bind=True, name="tasks.maintenance.clean_celery_executions_table",
                  autoretry_for=(Exception,),
@@ -31,8 +34,7 @@ async def _clean_celery_executions_table(task_instance):
         # Create idempotency manager
         idempotency_manager = IdempotencyManager(db_client, db_engine)
 
-        logger.warning(f"cleaning !!!")
-        _ = await idempotency_manager.cleanup_old_tasks(5)
+        _ = await idempotency_manager.cleanup_old_tasks(TASK_RETENTION_SECONDS)
 
         return True
 
