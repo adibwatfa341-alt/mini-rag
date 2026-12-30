@@ -2,7 +2,14 @@
 
 Ask questions about your own TXT and PDF files, in Arabic or English, and get an answer that shows **which file and page it came from**.
 
-FastAPI · Celery · PostgreSQL + PGVector · Qdrant · RabbitMQ · Redis · Docker Compose
+[![Tests](https://github.com/adibwatfa341-alt/mini-rag/actions/workflows/tests.yml/badge.svg)](https://github.com/adibwatfa341-alt/mini-rag/actions/workflows/tests.yml)
+![Python 3.10](https://img.shields.io/badge/python-3.10-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
+![PostgreSQL + PGVector](https://img.shields.io/badge/PostgreSQL-PGVector-4169E1?logo=postgresql&logoColor=white)
+![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
+
+[How it works](#how-it-works) · [Results](#retrieval-results) · [Run it](#run-it-with-docker) · [API](#api) · [Tests](#tests) · [Limits](#limits)
 
 ![An Arabic question answered from a library document, with the two passages it came from](docs/answer-ar.png)
 
@@ -12,6 +19,14 @@ FastAPI · Celery · PostgreSQL + PGVector · Qdrant · RabbitMQ · Redis · Doc
 ![An English question answered from a trail guide, with its source](docs/answer-en.png)
 
 </details>
+
+## What it does
+
+- **Answers with sources:** every answer lists the file, the page and the text it was taken from.
+- **Arabic and English:** splitting, prompts and the page work in both, also when the question and the file are in different languages.
+- **Works in the background:** uploads are split and indexed by Celery workers, and a task whose worker dies runs again.
+- **Your choice of model:** Cohere or any OpenAI-compatible API for the answers, and local embeddings that need no API key.
+- **Two vector stores:** PGVector or Qdrant, behind one interface.
 
 ## How it works
 
@@ -135,6 +150,24 @@ python -m celery -A celery_app worker --queues=default,file_processing,data_inde
 
 A Postman collection is in `src/assets/mini-rag.postman_collection.json`.
 
+## Project layout
+
+```
+docker/            Docker Compose, nginx, Prometheus, env examples
+docs/              Screenshots
+src/
+  main.py          FastAPI app
+  celery_app.py    Celery app and queues
+  routes/          Endpoints and request schemas
+  controllers/     Upload, splitting, search and answers
+  tasks/           Background processing and indexing
+  models/          Database models and migrations
+  stores/          LLM providers, vector stores and prompts
+  static/          The web page
+  evaluation/      Retrieval test: questions, documents, runner
+  tests/           Unit and integration tests
+```
+
 ## Tests
 
 ```bash
@@ -142,6 +175,8 @@ cd src
 pytest                          # the integration tests need the pgvector container
 pytest -m "not integration"     # without Docker
 ```
+
+Both run on GitHub Actions on every push, with a real PGVector database.
 
 ## Limits
 
