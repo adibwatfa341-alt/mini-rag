@@ -4,6 +4,15 @@ Ask questions about your own TXT and PDF files, in Arabic or English, and get an
 
 FastAPI · Celery · PostgreSQL + PGVector · Qdrant · RabbitMQ · Redis · Docker Compose
 
+![An Arabic question answered from a library document, with the two passages it came from](docs/answer-ar.png)
+
+<details>
+<summary>The same page with an English question</summary>
+
+![An English question answered from a trail guide, with its source](docs/answer-en.png)
+
+</details>
+
 ## How it works
 
 ```mermaid
@@ -22,13 +31,14 @@ An answer looks like this:
 {
   "signal": "rag_answer_success",
   "answer": "No, open fires are forbidden all year [1].",
+  "is_cut": false,
   "sources": [
     {"number": 1, "cited": true, "source": "Cedar trail.pdf", "page": 3, "score": 0.73, "chunk_id": 9, "text": "..."}
   ]
 }
 ```
 
-`cited` is true when the answer refers to that source by its number.
+`cited` is true when the answer refers to that source by its number. `is_cut` is true when the answer reached the token limit before its end.
 
 ## Where it started, and what I changed
 
@@ -43,7 +53,8 @@ I learned RAG with the Arabic [mini-RAG course](https://github.com/bakrianoo/min
 **Fixed**
 - The app containers ran the migrations and then stopped. Migrations now run once, in their own service.
 - A failed task was marked as still running, so its retry was skipped.
-- The same processing request could not run twice, and running it again duplicated chunks and vectors.
+- The same processing request could not run twice, and running it again, or twice at the same moment, duplicated chunks and vectors.
+- A task whose worker was lost did not run again, and one unreadable file stopped the whole project.
 - Cohere embedded questions as if they were documents, and its prompt was cut before the question.
 - The PGVector query could not use the HNSW index.
 - The Qdrant backend did not work.
@@ -58,7 +69,7 @@ Text as it comes out of a PDF, with a line break every 70 characters:
 | Splitter | Chunks | Hit@1 | Hit@3 | Hit@5 | MRR |
 |---|---|---|---|---|---|
 | Course, size 100 (its default) | 59 | 50% | 72% | 78% | 0.62 |
-| Course, size 500 | 17 | 57% | 92% | 95% | 0.73 |
+| Course, size 500 | 17 | 55% | 85% | 95% | 0.71 |
 | **Mine, size 250 (default here)** | 36 | **72%** | 85% | **95%** | **0.81** |
 
 Clean text with one paragraph per line:
@@ -68,7 +79,7 @@ Clean text with one paragraph per line:
 | Course, size 100 (its default) | 36 | 72% | 88% | 92% | 0.82 |
 | **Mine, size 250 (default here)** | 36 | 70% | 85% | 95% | 0.80 |
 
-What this says: on clean text the two are about the same. The gain is on PDF text, where the course splitter depends on the line breaks. One question is 2.5 points, and I wrote the documents and questions for this test, so small differences mean nothing. Run it on your own files before trusting a number.
+What this says: on clean text the two are about the same. The gain is on PDF text, where the course splitter depends on the line breaks. One question is 2.5 points, and I wrote the documents and questions for this test, so small differences mean nothing. The model reads 128 tokens at a time, so longer chunks are embedded in parts and averaged. Run it on your own files before trusting a number.
 
 ```bash
 cd src
@@ -87,6 +98,7 @@ cd ..
 docker compose up -d --build
 ```
 
+- The page: http://localhost (upload a file, ask, see the answer with its sources). It opens project 1; `?project=2` opens another
 - API docs: http://localhost:8000/docs
 - Flower (tasks): http://localhost:5555, user `admin`
 
@@ -114,6 +126,8 @@ python -m celery -A celery_app worker --queues=default,file_processing,data_inde
 | POST | `/api/v1/data/upload/{project_id}` | Upload a file, returns `file_id` |
 | POST | `/api/v1/data/process/{project_id}` | Split one file (`file_id`) or all files |
 | POST | `/api/v1/data/process-and-push/{project_id}` | Split and index in one go |
+| GET | `/api/v1/data/files/{project_id}` | The files, how many chunks each has and how many of them are indexed |
+| GET | `/api/v1/data/tasks/{workflow_task_id}` | Is a process-and-push request processing, retrying, failed (with the reason) or ready |
 | POST | `/api/v1/nlp/index/push/{project_id}` | Index the chunks |
 | GET | `/api/v1/nlp/index/info/{project_id}` | Index size |
 | POST | `/api/v1/nlp/index/search/{project_id}` | Search only |
@@ -131,7 +145,7 @@ pytest -m "not integration"     # without Docker
 
 ## Limits
 
-- No login and no rate limit: do not put it on the open internet as it is.
+- No login and no rate limit: do not put it on the open internet as it is. Other devices on your network can open port 80; every other port is for this computer only.
 - Scanned PDFs without a text layer are not read (no OCR).
 - Search is by meaning only, so exact codes such as `E04` can rank below similar text.
 
