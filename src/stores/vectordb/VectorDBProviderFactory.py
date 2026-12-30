@@ -18,6 +18,7 @@ class VectorDBProviderFactory:
                 distance_method=self.config.VECTOR_DB_DISTANCE_METHOD,
                 default_vector_size=self.config.EMBEDDING_MODEL_SIZE,
                 index_threshold=self.config.VECTOR_DB_PGVEC_INDEX_THRESHOLD,
+                url=self.config.QDRANT_URL,
             )
         
         if provider == VectorDBEnums.PGVECTOR.value:
@@ -28,4 +29,4 @@ class VectorDBProviderFactory:
                 index_threshold=self.config.VECTOR_DB_PGVEC_INDEX_THRESHOLD,
             )
         
-        return None
+        raise ValueError(f"Unknown vector DB backend: {provider}")

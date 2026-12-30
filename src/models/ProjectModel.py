@@ -55,7 +55,7 @@ class ProjectModel(BaseDataModel):
                 if total_documents % page_size > 0:
                     total_pages += 1
 
-                query = select(Project).offset((page - 1) * page_size ).limit(page_size)
-                projects = await session.execute(query).scalars().all()
+                query = select(Project).order_by(Project.project_id).offset((page - 1) * page_size ).limit(page_size)
+                projects = (await session.execute(query)).scalars().all()
 
                 return projects, total_pages

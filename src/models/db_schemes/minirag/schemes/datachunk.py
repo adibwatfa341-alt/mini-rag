@@ -32,5 +32,7 @@ class DataChunk(SQLAlchemyBase):
     )
 
 class RetrievedDocument(BaseModel):
+    chunk_id: int
     text: str
     score: float
+    metadata: dict = {}
