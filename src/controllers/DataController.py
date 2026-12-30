@@ -1,7 +1,7 @@
 from .BaseController import BaseController
 from .ProjectController import ProjectController
 from fastapi import UploadFile
-from models import ResponseSignal
+from models import ProcessingEnum, ResponseSignal
 import re
 import os
 
@@ -14,6 +14,11 @@ class DataController(BaseController):
     def validate_uploaded_file(self, file: UploadFile):
 
         if file.content_type not in self.app_settings.FILE_ALLOWED_TYPES:
+            return False, ResponseSignal.FILE_TYPE_NOT_SUPPORTED.value
+
+        # The extension decides which reader is used later, so it has to be known too
+        extension = os.path.splitext(file.filename or "")[-1].lower()
+        if extension not in [ e.value for e in ProcessingEnum ]:
             return False, ResponseSignal.FILE_TYPE_NOT_SUPPORTED.value
 
         if file.size > self.app_settings.FILE_MAX_SIZE * self.size_scale:
@@ -53,5 +58,3 @@ class DataController(BaseController):
         cleaned_file_name = cleaned_file_name.replace(" ", "_")
 
         return cleaned_file_name
-
-

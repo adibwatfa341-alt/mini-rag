@@ -1,16 +1,20 @@
+import os
+from dataclasses import dataclass, field
+from typing import List, Optional
+
+import fitz
+
+from models import ProcessingEnum
+from utils.text_splitter import split_text
 from .BaseController import BaseController
 from .ProjectController import ProjectController
-import os
-from langchain_community.document_loaders import TextLoader
-from langchain_community.document_loaders import PyMuPDFLoader
-from models import ProcessingEnum
-from typing import List
-from dataclasses import dataclass
+
 
 @dataclass
 class Document:
     page_content: str
-    metadata: dict
+    metadata: dict = field(default_factory=dict)
+
 
 class ProcessController(BaseController):
 
@@ -21,89 +25,36 @@ class ProcessController(BaseController):
         self.project_path = ProjectController().get_project_path(project_id=project_id)
 
     def get_file_extension(self, file_id: str):
-        return os.path.splitext(file_id)[-1]
+        return os.path.splitext(file_id)[-1].lower()
 
-    def get_file_loader(self, file_id: str):
+    def get_file_content(self, file_id: str) -> Optional[List[Document]]:
+        """The file as a list of pages. A text file is one page without a number."""
 
         file_ext = self.get_file_extension(file_id=file_id)
-        file_path = os.path.join(
-            self.project_path,
-            file_id
-        )
+        file_path = os.path.join(self.project_path, file_id)
 
         if not os.path.exists(file_path):
             return None
 
         if file_ext == ProcessingEnum.TXT.value:
-            return TextLoader(file_path, encoding="utf-8")
+            with open(file_path, encoding="utf-8-sig") as f:
+                return [Document(page_content=f.read())]
 
         if file_ext == ProcessingEnum.PDF.value:
-            return PyMuPDFLoader(file_path)
-        
-        return None
-
-    def get_file_content(self, file_id: str):
-
-        loader = self.get_file_loader(file_id=file_id)
-        if loader:
-            return loader.load()
+            with fitz.open(file_path) as pdf:
+                return [
+                    Document(page_content=page.get_text(), metadata={"page": number})
+                    for number, page in enumerate(pdf, start=1)
+                ]
 
         return None
 
-    def process_file_content(self, file_content: list, file_id: str,
-                            chunk_size: int=100, overlap_size: int=20):
+    def process_file_content(self, file_content: List[Document], source: str,
+                             chunk_size: int, overlap_size: int) -> List[Document]:
+        """Split page by page, so every chunk keeps its file name and exact page number."""
 
-        file_content_texts = [
-            rec.page_content
-            for rec in file_content
+        return [
+            Document(page_content=chunk, metadata={"source": source, **page.metadata})
+            for page in file_content
+            for chunk in split_text(page.page_content, chunk_size=chunk_size, overlap_size=overlap_size)
         ]
-
-        file_content_metadata = [
-            rec.metadata
-            for rec in file_content
-        ]
-
-        # chunks = text_splitter.create_documents(
-        #     file_content_texts,
-        #     metadatas=file_content_metadata
-        # )
-
-        chunks = self.process_simpler_splitter(
-            texts=file_content_texts,
-            metadatas=file_content_metadata,
-            chunk_size=chunk_size,
-        )
-
-        return chunks
-
-    def process_simpler_splitter(self, texts: List[str], metadatas: List[dict], chunk_size: int, splitter_tag: str="\n"):
-        
-        full_text = " ".join(texts)
-
-        # split by splitter_tag
-        lines = [ doc.strip() for doc in full_text.split(splitter_tag) if len(doc.strip()) > 1 ]
-
-        chunks = []
-        current_chunk = ""
-
-        for line in lines:
-            current_chunk += line + splitter_tag
-            if len(current_chunk) >= chunk_size:
-                chunks.append(Document(
-                    page_content=current_chunk.strip(),
-                    metadata={}
-                ))
-
-                current_chunk = ""
-
-        if len(current_chunk) >= 0:
-            chunks.append(Document(
-                page_content=current_chunk.strip(),
-                metadata={}
-            ))
-
-        return chunks
-
-
-    
-
