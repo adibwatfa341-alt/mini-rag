@@ -1,21 +1,10 @@
-## Run Alembic Migrations
+## Migrations
 
-### Configuration
-
-```bash
-cp alembic.ini.example alembic.ini
-```
-
-- Update the `alembic.ini` with your database credentials (`sqlalchemy.url`)
-  
-### (Optional) Create a new migration
+The database URL comes from the `POSTGRES_*` values in `src/.env` or the environment,
+so there is no password in `alembic.ini`.
 
 ```bash
-alembic revision --autogenerate -m "Add ..."
-```
-
-### Upgrade the database
-
-```bash
+cd src/models/db_schemes/minirag
 alembic upgrade head
+alembic revision --autogenerate -m "Add ..."
 ```

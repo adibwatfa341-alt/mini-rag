@@ -1,0 +1,8 @@
+**/.env
+**/.env.*
+**/__pycache__
+.venv
+.git
+src/assets/files
+src/assets/database
+src/assets/models

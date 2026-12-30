@@ -1,6 +1,27 @@
+name: mini-rag-adib
+
 services:
+  # Runs the database migrations once, then exits
+  migrate:
+    image: mini-rag-app
+    build:
+      context: ..
+      dockerfile: docker/minirag/Dockerfile
+    container_name: migrate
+    working_dir: /app/models/db_schemes/minirag
+    command: ["alembic", "upgrade", "head"]
+    networks:
+      - backend
+    restart: "no"
+    depends_on:
+      pgvector:
+        condition: service_healthy
+    env_file:
+      - ./env/.env.app
+
   # FastAPI Application
   fastapi:
+    image: mini-rag-app
     build:
       context: ..
       dockerfile: docker/minirag/Dockerfile
@@ -13,13 +34,18 @@ services:
       - backend
     restart: always
     depends_on:
-      pgvector:
+      migrate:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     env_file:
       - ./env/.env.app
 
   # Celery Worker
   celery-worker:
+    image: mini-rag-app
     build:
       context: ..
       dockerfile: docker/minirag/Dockerfile
@@ -34,14 +60,15 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-      pgvector:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     env_file:
       - ./env/.env.app
     command: ["python", "-m", "celery", "-A", "celery_app", "worker", "--queues=default,file_processing,data_indexing", "--loglevel=info"]
 
   # Celery Beat Scheduler
   celery-beat:
+    image: mini-rag-app
     build:
       context: ..
       dockerfile: docker/minirag/Dockerfile
@@ -57,12 +84,15 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     env_file:
       - ./env/.env.app
-    command: ["python", "-m", "celery", "-A", "celery_app", "beat", "--loglevel=info"]
+    command: ["python", "-m", "celery", "-A", "celery_app", "beat", "--schedule=/app/celerybeat/celerybeat-schedule", "--loglevel=info"]
 
   # Flower Dashboard
   flower:
+    image: mini-rag-app
     build:
       context: ..
       dockerfile: docker/minirag/Dockerfile
@@ -230,10 +260,10 @@ services:
       - backend
     restart: always
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
       timeout: 10s
       retries: 5
-    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:-minirag_redis_2222}"]
+    command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
 
 networks:
   backend:
